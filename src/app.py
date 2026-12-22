@@ -1,0 +1,560 @@
+import io
+import json
+import os
+import re
+import sys
+from datetime import datetime, timedelta
+import pandas as pd
+from flask import (
+    Flask,
+    flash,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    send_from_directory,
+    url_for,
+)
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from src.config import (
+    COMMUTE_PERCENTAGE_OPTIONS,
+    DEFAULT_COMMUTE_PCT,
+    EXPENSE_CATEGORIES,
+    INCOME_CATEGORIES,
+    IRS_MILEAGE_RATES,
+    RECEIPTS_DIR,
+)
+from src.data_manager import (
+    add_expense,
+    add_income,
+    add_mileage,
+    calc_mileage_deduction,
+    clear_all_data,
+    create_backup_zip,
+    delete_expense,
+    delete_income,
+    delete_mileage,
+    get_irs_mileage_rate,
+    import_spark_excel,
+    load_expenses,
+    load_imported_income,
+    load_manual_income,
+    load_mileage,
+    save_receipt_file,
+)
+
+HOST = os.environ.get("HOST", "127.0.0.1")
+PORT = int(os.environ.get("PORT", "5050"))
+
+app = Flask(
+    __name__,
+    template_folder=os.path.join(PROJECT_ROOT, "templates"),
+)
+app.secret_key = "be-my-own-boss-local-key"
+
+
+def format_currency(value: float) -> str:
+    return f"-${abs(value):,.2f}" if value < 0 else f"${value:,.2f}"
+
+
+def format_miles(value: float) -> str:
+    formatted = f"{float(value):,.2f}"
+    if "." in formatted:
+        formatted = formatted.rstrip("0").rstrip(".")
+    return formatted
+
+
+def most_recent_sunday() -> str:
+    today = datetime.now().date()
+    days_since_sunday = (today.weekday() + 1) % 7
+    return (today - timedelta(days=days_since_sunday)).strftime("%Y-%m-%d")
+
+
+app.jinja_env.filters["currency"] = format_currency
+app.jinja_env.filters["miles"] = format_miles
+
+
+@app.route("/", methods=["GET"])
+def dashboard():
+    expenses_df = load_expenses()
+    income_df = load_manual_income()
+    imported_df, spark_source = load_imported_income()
+    mileage_df = load_mileage()
+
+    spark_total = float(imported_df["amount"].sum()) if not imported_df.empty else 0.0
+    manual_income_total = float(income_df["amount"].sum()) if not income_df.empty else 0.0
+    total_earnings = spark_total + manual_income_total
+    total_expenses = float(expenses_df["amount"].sum()) if not expenses_df.empty else 0.0
+    net_profit = total_earnings - total_expenses
+    profit_margin = (net_profit / total_earnings * 100.0) if total_earnings > 0 else 0.0
+
+    # Dynamic expense categories (include custom categories already in CSV)
+    expense_cats = list(EXPENSE_CATEGORIES)
+    if not expenses_df.empty:
+        for cat in expenses_df["category"].dropna().unique():
+            if cat not in expense_cats:
+                expense_cats.append(cat)
+
+    # Dynamic imported income categories
+    imported_cats = list(INCOME_CATEGORIES)
+    if not imported_df.empty:
+        for cat in imported_df["category"].dropna().unique():
+            if cat and cat not in imported_cats:
+                imported_cats.append(cat)
+
+    # Chart 1: Expenses by Category
+    if not expenses_df.empty:
+        cat_totals = (
+            expenses_df.groupby("category", as_index=False)["amount"]
+            .sum()
+            .sort_values("amount", ascending=False)
+        )
+        cat_chart_data = {
+            "categories": cat_totals["category"].tolist(),
+            "amounts": [round(float(v), 2) for v in cat_totals["amount"].tolist()],
+        }
+    else:
+        cat_chart_data = {"categories": [], "amounts": []}
+
+    # Chart 2: Overview (Earnings vs Expenses vs Net)
+    overview_chart_data = {
+        "labels": ["Spark Imports", "Manual Income", "Total Expenses", "Net Profit"],
+        "values": [
+            round(spark_total, 2),
+            round(manual_income_total, 2),
+            round(total_expenses, 2),
+            round(net_profit, 2),
+        ],
+    }
+
+    # Logged expenses (newest first, preserving CSV index for deletion)
+    expenses_rows = []
+    for idx, row in expenses_df.iterrows():
+        expenses_rows.append(
+            {
+                "id": int(idx),
+                "date": str(row["date"]),
+                "category": str(row["category"]),
+                "description": str(row["description"]),
+                "amount": float(row["amount"]),
+                "receipt_filename": str(row["receipt_filename"]),
+            }
+        )
+    expenses_rows.reverse()
+
+    # Manual income (newest first, preserving CSV index for deletion)
+    income_rows = []
+    for idx, row in income_df.iterrows():
+        income_rows.append(
+            {
+                "id": int(idx),
+                "date": str(row["date"]),
+                "category": str(row["category"]),
+                "description": str(row["description"]),
+                "amount": float(row["amount"]),
+            }
+        )
+    income_rows.reverse()
+
+    # Imported Spark income (newest first)
+    imported_rows = []
+    if not imported_df.empty:
+        sorted_imp = imported_df.sort_values("date", ascending=False)
+        for _, row in sorted_imp.iterrows():
+            imported_rows.append(
+                {
+                    "date": str(row["date"]),
+                    "category": str(row["category"]),
+                    "description": str(row["description"]),
+                    "trip_id": str(row["trip_id"]),
+                    "amount": float(row["amount"]),
+                    "source_file": str(row["source_file"]),
+                }
+            )
+
+    # Weekly mileage (newest week_ending first, preserving CSV index for deletion)
+    mileage_rows = []
+    total_miles = 0
+    total_commute_miles = 0.0
+    total_business_miles = 0.0
+    est_mileage_deduction = 0.0
+    if not mileage_df.empty:
+        for idx, row in mileage_df.iterrows():
+            week_ending = str(row["week_ending"])
+            t_miles = int(row["total_miles"])
+            c_pct = int(row["commute_pct"])
+            c_miles = float(row["commute_miles"])
+            b_miles = float(row["business_miles"])
+            rate = get_irs_mileage_rate(week_ending)
+            deduction = calc_mileage_deduction(b_miles, rate)
+
+            total_miles += t_miles
+            total_commute_miles += c_miles
+            total_business_miles += b_miles
+            est_mileage_deduction += deduction
+
+            mileage_rows.append(
+                {
+                    "id": int(idx),
+                    "week_ending": week_ending,
+                    "total_miles": t_miles,
+                    "commute_pct": c_pct,
+                    "commute_miles": c_miles,
+                    "business_miles": b_miles,
+                    "irs_rate": rate,
+                    "est_deduction": deduction,
+                    "notes": str(row["notes"]),
+                }
+            )
+        mileage_rows.sort(key=lambda r: (r["week_ending"], r["id"]), reverse=True)
+
+    # Chart 3: Weekly Mileage Trend (chronological, aggregated by week_ending)
+    if not mileage_df.empty:
+        weekly_totals = (
+            mileage_df.groupby("week_ending", as_index=False)[["business_miles", "commute_miles", "total_miles"]]
+            .sum()
+            .sort_values("week_ending", ascending=True)
+        )
+        mileage_chart_data = {
+            "weeks": weekly_totals["week_ending"].tolist(),
+            "business_miles": [round(float(v), 2) for v in weekly_totals["business_miles"].tolist()],
+            "commute_miles": [round(float(v), 2) for v in weekly_totals["commute_miles"].tolist()],
+            "total_miles": [int(v) for v in weekly_totals["total_miles"].tolist()],
+        }
+    else:
+        mileage_chart_data = {"weeks": [], "business_miles": [], "commute_miles": [], "total_miles": []}
+
+    return render_template(
+        "dashboard.html",
+        today=datetime.now().strftime("%Y-%m-%d"),
+        default_sunday=most_recent_sunday(),
+        total_earnings=total_earnings,
+        spark_total=spark_total,
+        manual_income_total=manual_income_total,
+        total_expenses=total_expenses,
+        net_profit=net_profit,
+        profit_margin=profit_margin,
+        total_miles=total_miles,
+        total_commute_miles=round(total_commute_miles, 2),
+        total_business_miles=round(total_business_miles, 2),
+        est_mileage_deduction=round(est_mileage_deduction, 2),
+        spark_source=spark_source,
+        expense_categories=expense_cats,
+        income_categories=INCOME_CATEGORIES,
+        imported_categories=imported_cats,
+        commute_pct_options=COMMUTE_PERCENTAGE_OPTIONS,
+        default_commute_pct=DEFAULT_COMMUTE_PCT,
+        expenses_rows=expenses_rows,
+        income_rows=income_rows,
+        imported_rows=imported_rows,
+        mileage_rows=mileage_rows,
+        cat_chart_json=json.dumps(cat_chart_data),
+        overview_chart_json=json.dumps(overview_chart_data),
+        mileage_chart_json=json.dumps(mileage_chart_data),
+        irs_mileage_rates_json=json.dumps(IRS_MILEAGE_RATES),
+    )
+
+
+@app.route("/add-expense", methods=["POST"])
+def handle_add_expense():
+    category = request.form.get("category", "").strip()
+    custom_category = request.form.get("custom_category", "").strip()
+    if category == "__custom__" and custom_category:
+        category = custom_category
+
+    description = request.form.get("description", "").strip()
+    date_str = request.form.get("date", "").strip() or datetime.now().strftime("%Y-%m-%d")
+
+    try:
+        amount = float(request.form.get("amount", "0"))
+        if amount <= 0:
+            raise ValueError("Amount must be greater than zero.")
+    except ValueError:
+        flash("Please enter a valid positive amount for the expense.", "error")
+        return redirect(url_for("dashboard"))
+
+    if not category or not description:
+        flash("Category and description are required.", "error")
+        return redirect(url_for("dashboard"))
+
+    receipt_file = request.files.get("receipt")
+    receipt_filename = save_receipt_file(receipt_file) if receipt_file and receipt_file.filename else ""
+
+    add_expense(
+        category=category,
+        description=description,
+        amount=amount,
+        date_str=date_str,
+        receipt_filename=receipt_filename,
+    )
+    flash(f"Added expense: {category} — {format_currency(amount)}", "success")
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/add-income", methods=["POST"])
+def handle_add_income():
+    category = request.form.get("category", "").strip()
+    description = request.form.get("description", "").strip()
+    date_str = request.form.get("date", "").strip() or datetime.now().strftime("%Y-%m-%d")
+
+    try:
+        amount = float(request.form.get("amount", "0"))
+        if amount <= 0:
+            raise ValueError("Amount must be greater than zero.")
+    except ValueError:
+        flash("Please enter a valid positive amount for income.", "error")
+        return redirect(url_for("dashboard"))
+
+    if not category or not description:
+        flash("Category and description are required.", "error")
+        return redirect(url_for("dashboard"))
+
+    add_income(
+        category=category,
+        description=description,
+        amount=amount,
+        date_str=date_str,
+    )
+    flash(f"Added income: {category} — {format_currency(amount)}", "success")
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/delete-expense/<int:row_id>", methods=["POST"])
+def handle_delete_expense(row_id: int):
+    if delete_expense(row_id):
+        flash("Expense removed.", "success")
+    else:
+        flash("Could not find that expense.", "error")
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/delete-income/<int:row_id>", methods=["POST"])
+def handle_delete_income(row_id: int):
+    if delete_income(row_id):
+        flash("Income entry removed.", "success")
+    else:
+        flash("Could not find that income entry.", "error")
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/add-mileage", methods=["POST"])
+def handle_add_mileage():
+    week_ending = request.form.get("week_ending", "").strip() or most_recent_sunday()
+    raw_miles = request.form.get("total_miles", "").strip()
+    raw_commute_pct = request.form.get("commute_pct", str(DEFAULT_COMMUTE_PCT)).strip()
+    notes = request.form.get("notes", "").strip()
+
+    if not re.fullmatch(r"\d+", raw_miles) or int(raw_miles) <= 0:
+        flash("Total miles must be a positive whole number (no decimals).", "error")
+        return redirect(url_for("dashboard"))
+
+    total_miles = int(raw_miles)
+
+    if not re.fullmatch(r"\d+", raw_commute_pct):
+        flash("Please select a valid commute percentage in 5% increments.", "error")
+        return redirect(url_for("dashboard"))
+
+    commute_pct = int(raw_commute_pct)
+    if commute_pct < 0 or commute_pct > 100 or commute_pct % 5 != 0:
+        flash("Commute percentage must be between 0% and 100% in 5% increments.", "error")
+        return redirect(url_for("dashboard"))
+
+    entry = add_mileage(
+        week_ending=week_ending,
+        total_miles=total_miles,
+        commute_pct=commute_pct,
+        notes=notes,
+    )
+    flash(
+        f"Logged {total_miles:,} miles for week ending {week_ending} "
+        f"({commute_pct}% commute → {format_miles(entry['business_miles'])} business mi).",
+        "success",
+    )
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/delete-mileage/<int:row_id>", methods=["POST"])
+def handle_delete_mileage(row_id: int):
+    if delete_mileage(row_id):
+        flash("Weekly mileage entry removed.", "success")
+    else:
+        flash("Could not find that mileage entry.", "error")
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/upload-earnings", methods=["POST"])
+def handle_upload_earnings():
+    file = request.files.get("earnings_file")
+    if not file or not file.filename.lower().endswith(".xlsx"):
+        flash("Please choose a valid Spark .xlsx earnings export.", "error")
+        return redirect(url_for("dashboard"))
+
+    try:
+        added, dups = import_spark_excel(file)
+        if added == 0 and dups > 0:
+            flash(f"No new transactions — all {dups} row(s) were already imported.", "success")
+        elif added > 0:
+            dup_note = f" ({dups} duplicate(s) skipped)" if dups > 0 else ""
+            flash(f"Imported {added} new Spark transaction(s){dup_note}.", "success")
+        else:
+            flash("No valid transactions found in that Excel file.", "error")
+    except Exception as exc:
+        flash(f"Could not import Excel file: {exc}", "error")
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/export-expenses", methods=["GET"])
+def export_expenses():
+    expenses_df = load_expenses()
+    mileage_df = load_mileage()
+    if expenses_df.empty and mileage_df.empty:
+        flash("No expenses or weekly mileage to export yet.", "error")
+        return redirect(url_for("dashboard"))
+
+    if not expenses_df.empty:
+        export_df = expenses_df.sort_values("date", ascending=True).copy()
+        export_df = export_df.rename(
+            columns={
+                "date": "Date",
+                "category": "Category",
+                "description": "Description",
+                "amount": "Amount ($)",
+                "receipt_filename": "Receipt File",
+            }
+        )
+        summary_df = (
+            export_df.groupby("Category", as_index=False)["Amount ($)"]
+            .agg(Count="count", Total="sum")
+            .sort_values("Total", ascending=False)
+        )
+        grand_total = pd.DataFrame(
+            [
+                {
+                    "Category": "TOTAL",
+                    "Count": int(summary_df["Count"].sum()),
+                    "Total": round(float(summary_df["Total"].sum()), 2),
+                }
+            ]
+        )
+        summary_df = pd.concat([summary_df, grand_total], ignore_index=True)
+    else:
+        export_df = pd.DataFrame(
+            columns=["Date", "Category", "Description", "Amount ($)", "Receipt File"]
+        )
+        summary_df = pd.DataFrame(columns=["Category", "Count", "Total"])
+
+    if not mileage_df.empty:
+        sorted_m = mileage_df.sort_values("week_ending", ascending=True).copy()
+        sorted_m["IRS Rate ($/mi)"] = sorted_m["week_ending"].apply(get_irs_mileage_rate)
+        sorted_m["Est. Deduction ($)"] = [
+            calc_mileage_deduction(b, r)
+            for b, r in zip(sorted_m["business_miles"], sorted_m["IRS Rate ($/mi)"])
+        ]
+        mileage_export_df = pd.DataFrame(
+            {
+                "Week Ending": sorted_m["week_ending"],
+                "Total Miles": sorted_m["total_miles"],
+                "Commute (%)": sorted_m["commute_pct"],
+                "Commute Miles": sorted_m["commute_miles"],
+                "Business Miles": sorted_m["business_miles"],
+                "IRS Rate ($/mi)": sorted_m["IRS Rate ($/mi)"],
+                "Est. Deduction ($)": sorted_m["Est. Deduction ($)"],
+                "Notes": sorted_m["notes"],
+            }
+        )
+        mileage_total = pd.DataFrame(
+            [
+                {
+                    "Week Ending": "TOTAL",
+                    "Total Miles": int(mileage_export_df["Total Miles"].sum()),
+                    "Commute (%)": "",
+                    "Commute Miles": round(float(mileage_export_df["Commute Miles"].sum()), 2),
+                    "Business Miles": round(float(mileage_export_df["Business Miles"].sum()), 2),
+                    "IRS Rate ($/mi)": "",
+                    "Est. Deduction ($)": round(float(mileage_export_df["Est. Deduction ($)"].sum()), 2),
+                    "Notes": "",
+                }
+            ]
+        )
+        mileage_export_df = pd.concat([mileage_export_df, mileage_total], ignore_index=True)
+    else:
+        mileage_export_df = pd.DataFrame(
+            columns=[
+                "Week Ending",
+                "Total Miles",
+                "Commute (%)",
+                "Commute Miles",
+                "Business Miles",
+                "IRS Rate ($/mi)",
+                "Est. Deduction ($)",
+                "Notes",
+            ]
+        )
+
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        export_df.to_excel(writer, sheet_name="All Expenses", index=False)
+        summary_df.to_excel(writer, sheet_name="Tax Summary", index=False)
+        mileage_export_df.to_excel(writer, sheet_name="Weekly Mileage", index=False)
+
+        for sheet_name in ("All Expenses", "Tax Summary", "Weekly Mileage"):
+            ws = writer.sheets[sheet_name]
+            for col in ws.columns:
+                max_len = max(len(str(cell.value or "")) for cell in col)
+                ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 42)
+            for row in ws.iter_rows(min_row=2):
+                for cell in row:
+                    header = ws.cell(row=1, column=cell.column).value
+                    if header in ("Amount ($)", "Total", "Est. Deduction ($)"):
+                        cell.number_format = "$#,##0.00"
+                    elif header == "IRS Rate ($/mi)" and isinstance(cell.value, (int, float)):
+                        cell.number_format = "$#,##0.000"
+                    elif header == "Total Miles" and isinstance(cell.value, (int, float)):
+                        cell.number_format = "#,##0"
+                    elif header in ("Commute Miles", "Business Miles") and isinstance(cell.value, (int, float)):
+                        cell.number_format = "#,##0.##"
+
+    output.seek(0)
+    stamp = datetime.now().strftime("%Y-%m-%d")
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name=f"BeMyOwnBoss_Tax_Expenses_{stamp}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@app.route("/backup-data", methods=["GET"])
+def backup_data():
+    buf, filename = create_backup_zip(save_copy=True, prefix="BeMyOwnBoss_Backup")
+    return send_file(
+        buf,
+        as_attachment=True,
+        download_name=filename,
+        mimetype="application/zip",
+    )
+
+
+@app.route("/clear-all-data", methods=["POST"])
+def handle_clear_all_data():
+    clear_receipts = request.form.get("clear_receipts") == "on"
+    backup_name = clear_all_data(clear_receipts=clear_receipts)
+    receipt_note = " and receipts" if clear_receipts else " (receipts kept)"
+    flash(
+        f"All data cleared{receipt_note}. Safety backup saved to backups/{backup_name}.",
+        "success",
+    )
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/receipts/<path:filename>")
+def serve_receipt(filename: str):
+    return send_from_directory(RECEIPTS_DIR, filename)
+
+
+if __name__ == "__main__":
+    app.run(host=HOST, port=PORT, debug=False)

@@ -1,0 +1,19 @@
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Personal financial data, receipts & backups
+data/
+receipts/
+backups/
+
+# Legacy generated static dashboard (root only — keep templates/dashboard.html)
+/dashboard.html
+
+# OS & shortcuts
+.DS_Store
+Thumbs.db
+*.lnk
