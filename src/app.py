@@ -39,6 +39,7 @@ from src.data_manager import (
     delete_income,
     delete_mileage,
     get_irs_mileage_rate,
+    get_latest_odometer,
     import_spark_excel,
     load_expenses,
     load_imported_income,
@@ -66,6 +67,13 @@ def format_miles(value: float) -> str:
     if "." in formatted:
         formatted = formatted.rstrip("0").rstrip(".")
     return formatted
+
+
+def format_short_date(date_str: str) -> str:
+    try:
+        return datetime.strptime(str(date_str).strip(), "%Y-%m-%d").strftime("%m/%d/%y")
+    except ValueError:
+        return str(date_str).strip()
 
 
 def most_recent_sunday() -> str:
@@ -197,10 +205,17 @@ def dashboard():
             total_business_miles += b_miles
             est_mileage_deduction += deduction
 
+            odo_start_raw = str(row["odometer_start"]).strip()
+            odo_end_raw = str(row["odometer_end"]).strip()
+            odo_start = int(odo_start_raw) if odo_start_raw.isdigit() else None
+            odo_end = int(odo_end_raw) if odo_end_raw.isdigit() else None
+
             mileage_rows.append(
                 {
                     "id": int(idx),
                     "week_ending": week_ending,
+                    "odometer_start": odo_start,
+                    "odometer_end": odo_end,
                     "total_miles": t_miles,
                     "commute_pct": c_pct,
                     "commute_miles": c_miles,
@@ -212,6 +227,8 @@ def dashboard():
             )
         mileage_rows.sort(key=lambda r: (r["week_ending"], r["id"]), reverse=True)
 
+    latest_odometer = get_latest_odometer(mileage_df)
+
     # Chart 3: Weekly Mileage Trend (chronological, aggregated by week_ending)
     if not mileage_df.empty:
         weekly_totals = (
@@ -220,7 +237,7 @@ def dashboard():
             .sort_values("week_ending", ascending=True)
         )
         mileage_chart_data = {
-            "weeks": weekly_totals["week_ending"].tolist(),
+            "weeks": [format_short_date(d) for d in weekly_totals["week_ending"].tolist()],
             "business_miles": [round(float(v), 2) for v in weekly_totals["business_miles"].tolist()],
             "commute_miles": [round(float(v), 2) for v in weekly_totals["commute_miles"].tolist()],
             "total_miles": [int(v) for v in weekly_totals["total_miles"].tolist()],
@@ -232,6 +249,7 @@ def dashboard():
         "dashboard.html",
         today=datetime.now().strftime("%Y-%m-%d"),
         default_sunday=most_recent_sunday(),
+        latest_odometer=latest_odometer,
         total_earnings=total_earnings,
         spark_total=spark_total,
         manual_income_total=manual_income_total,
@@ -344,15 +362,31 @@ def handle_delete_income(row_id: int):
 @app.route("/add-mileage", methods=["POST"])
 def handle_add_mileage():
     week_ending = request.form.get("week_ending", "").strip() or most_recent_sunday()
-    raw_miles = request.form.get("total_miles", "").strip()
+    entry_mode = request.form.get("entry_mode", "odometer").strip()
     raw_commute_pct = request.form.get("commute_pct", str(DEFAULT_COMMUTE_PCT)).strip()
     notes = request.form.get("notes", "").strip()
 
-    if not re.fullmatch(r"\d+", raw_miles) or int(raw_miles) <= 0:
-        flash("Total miles must be a positive whole number (no decimals).", "error")
-        return redirect(url_for("dashboard"))
+    odometer_start = None
+    odometer_end = None
 
-    total_miles = int(raw_miles)
+    if entry_mode == "odometer":
+        raw_start = request.form.get("odometer_start", "").strip()
+        raw_end = request.form.get("odometer_end", "").strip()
+        if not re.fullmatch(r"\d+", raw_start) or not re.fullmatch(r"\d+", raw_end):
+            flash("Starting and ending odometer readings must be whole numbers (no decimals).", "error")
+            return redirect(url_for("dashboard"))
+        odometer_start = int(raw_start)
+        odometer_end = int(raw_end)
+        if odometer_end <= odometer_start:
+            flash("Ending odometer must be greater than starting odometer.", "error")
+            return redirect(url_for("dashboard"))
+        total_miles = odometer_end - odometer_start
+    else:
+        raw_miles = request.form.get("total_miles", "").strip()
+        if not re.fullmatch(r"\d+", raw_miles) or int(raw_miles) <= 0:
+            flash("Total miles must be a positive whole number (no decimals).", "error")
+            return redirect(url_for("dashboard"))
+        total_miles = int(raw_miles)
 
     if not re.fullmatch(r"\d+", raw_commute_pct):
         flash("Please select a valid commute percentage in 5% increments.", "error")
@@ -368,9 +402,16 @@ def handle_add_mileage():
         total_miles=total_miles,
         commute_pct=commute_pct,
         notes=notes,
+        odometer_start=odometer_start,
+        odometer_end=odometer_end,
+    )
+    odo_note = (
+        f" [Odometer {odometer_start:,} → {odometer_end:,}]"
+        if odometer_start is not None and odometer_end is not None
+        else ""
     )
     flash(
-        f"Logged {total_miles:,} miles for week ending {week_ending} "
+        f"Logged {total_miles:,} miles{odo_note} for week ending {week_ending} "
         f"({commute_pct}% commute → {format_miles(entry['business_miles'])} business mi).",
         "success",
     )
@@ -457,6 +498,8 @@ def export_expenses():
         mileage_export_df = pd.DataFrame(
             {
                 "Week Ending": sorted_m["week_ending"],
+                "Start Odometer": [int(v) if str(v).isdigit() else "" for v in sorted_m["odometer_start"]],
+                "End Odometer": [int(v) if str(v).isdigit() else "" for v in sorted_m["odometer_end"]],
                 "Total Miles": sorted_m["total_miles"],
                 "Commute (%)": sorted_m["commute_pct"],
                 "Commute Miles": sorted_m["commute_miles"],
@@ -470,6 +513,8 @@ def export_expenses():
             [
                 {
                     "Week Ending": "TOTAL",
+                    "Start Odometer": "",
+                    "End Odometer": "",
                     "Total Miles": int(mileage_export_df["Total Miles"].sum()),
                     "Commute (%)": "",
                     "Commute Miles": round(float(mileage_export_df["Commute Miles"].sum()), 2),
@@ -485,6 +530,8 @@ def export_expenses():
         mileage_export_df = pd.DataFrame(
             columns=[
                 "Week Ending",
+                "Start Odometer",
+                "End Odometer",
                 "Total Miles",
                 "Commute (%)",
                 "Commute Miles",
@@ -513,7 +560,7 @@ def export_expenses():
                         cell.number_format = "$#,##0.00"
                     elif header == "IRS Rate ($/mi)" and isinstance(cell.value, (int, float)):
                         cell.number_format = "$#,##0.000"
-                    elif header == "Total Miles" and isinstance(cell.value, (int, float)):
+                    elif header in ("Start Odometer", "End Odometer", "Total Miles") and isinstance(cell.value, (int, float)):
                         cell.number_format = "#,##0"
                     elif header in ("Commute Miles", "Business Miles") and isinstance(cell.value, (int, float)):
                         cell.number_format = "#,##0.##"

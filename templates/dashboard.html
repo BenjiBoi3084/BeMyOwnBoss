@@ -92,6 +92,7 @@
             border-radius: var(--radius);
             padding: 20px;
             box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+            min-width: 0;
         }
         .full-card {
             margin-bottom: 24px;
@@ -146,16 +147,22 @@
         }
         .form-grid {
             display: grid;
-            grid-template-columns: 1fr 1fr;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
             gap: 12px;
         }
         .form-group {
             display: flex;
             flex-direction: column;
             gap: 5px;
+            min-width: 0;
         }
         .form-group.full {
             grid-column: 1 / -1;
+        }
+        .form-group input, .form-group select {
+            width: 100%;
+            min-width: 0;
+            max-width: 100%;
         }
         label {
             font-size: 0.82rem;
@@ -234,6 +241,35 @@
         }
         .mileage-preview strong {
             color: var(--text);
+        }
+        .mode-toggle {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 4px;
+            margin-bottom: 12px;
+        }
+        .mode-btn {
+            background: transparent;
+            border: none;
+            border-radius: 7px;
+            padding: 7px 10px;
+            color: var(--muted);
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.15s ease, color 0.15s ease;
+        }
+        .mode-btn.active {
+            background: var(--purple);
+            color: #0f172a;
+        }
+        .chart-box-tall {
+            width: 100%;
+            height: 360px;
         }
         .filter-bar input, .filter-bar select {
             padding: 7px 9px;
@@ -593,14 +629,27 @@
             <div class="card">
                 <h2>Log Weekly Mileage</h2>
                 <form action="{{ url_for('handle_add_mileage') }}" method="POST">
+                    <input type="hidden" id="mil-entry-mode" name="entry_mode" value="odometer">
+                    <div class="mode-toggle" role="group" aria-label="Mileage entry mode">
+                        <button type="button" id="btn-mode-odometer" class="mode-btn active" onclick="setMileageMode('odometer')">End Odometer</button>
+                        <button type="button" id="btn-mode-direct" class="mode-btn" onclick="setMileageMode('direct')">Weekly Miles</button>
+                    </div>
                     <div class="form-grid">
-                        <div class="form-group">
+                        <div class="form-group full">
                             <label for="mil-week">Week Ending (Sun)</label>
                             <input id="mil-week" type="date" name="week_ending" value="{{ default_sunday }}" onchange="updateMileagePreview()" required>
                         </div>
-                        <div class="form-group">
-                            <label for="mil-total">Total Miles</label>
-                            <input id="mil-total" type="number" name="total_miles" step="1" min="1" inputmode="numeric" placeholder="250" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)" required>
+                        <div class="form-group" id="odo-start-wrap">
+                            <label for="mil-odo-start">Start Odometer</label>
+                            <input id="mil-odo-start" type="number" name="odometer_start" step="1" min="0" inputmode="numeric" value="{{ latest_odometer if latest_odometer is not none else '' }}" placeholder="e.g., 115418" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)" required>
+                        </div>
+                        <div class="form-group" id="odo-end-wrap">
+                            <label for="mil-odo-end">End Odometer</label>
+                            <input id="mil-odo-end" type="number" name="odometer_end" step="1" min="1" inputmode="numeric" placeholder="{{ (latest_odometer + 300) if latest_odometer is not none else 'e.g., 115718' }}" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)" required>
+                        </div>
+                        <div class="form-group full hidden" id="direct-miles-wrap">
+                            <label for="mil-total">Total Weekly Miles</label>
+                            <input id="mil-total" type="number" name="total_miles" step="1" min="1" inputmode="numeric" placeholder="250" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)">
                         </div>
                         <div class="form-group full">
                             <label for="mil-commute">Commute Miles (%)</label>
@@ -612,7 +661,7 @@
                         </div>
                         <div class="form-group full">
                             <div id="mileage-preview" class="mileage-preview">
-                                Enter whole miles to preview business miles &amp; IRS deduction.
+                                Enter your end-of-week odometer reading to preview weekly miles &amp; IRS deduction.
                             </div>
                         </div>
                         <div class="form-group full">
@@ -642,7 +691,7 @@
                 <h2>Weekly Mileage Trend</h2>
                 <span class="kpi-sub">Business vs. commute miles by week ending</span>
             </div>
-            <div id="chart-mileage" class="chart-box"></div>
+            <div id="chart-mileage" class="chart-box-tall"></div>
         </section>
 
         <!-- Weekly Mileage Log -->
@@ -679,6 +728,7 @@
                         <thead>
                             <tr>
                                 <th>Week Ending</th>
+                                <th>Odometer</th>
                                 <th>Total Miles</th>
                                 <th>Commute %</th>
                                 <th>Commute Mi</th>
@@ -693,12 +743,19 @@
                                 <tr
                                     class="mileage-row"
                                     data-date="{{ row.week_ending }}"
-                                    data-search="{{ (row.week_ending ~ ' ' ~ row.notes) | lower }}"
+                                    data-search="{{ (row.week_ending ~ ' ' ~ (row.odometer_start or '') ~ ' ' ~ (row.odometer_end or '') ~ ' ' ~ row.notes) | lower }}"
                                     data-total="{{ row.total_miles }}"
                                     data-business="{{ row.business_miles }}"
                                     data-deduction="{{ row.est_deduction }}"
                                 >
                                     <td>{{ row.week_ending }}</td>
+                                    <td class="mono">
+                                        {% if row.odometer_start is not none and row.odometer_end is not none %}
+                                            {{ "{:,}".format(row.odometer_start) }} &rarr; {{ "{:,}".format(row.odometer_end) }}
+                                        {% else %}
+                                            —
+                                        {% endif %}
+                                    </td>
                                     <td><strong>{{ row.total_miles | miles }}</strong></td>
                                     <td><span class="badge badge-purple">{{ row.commute_pct }}%</span></td>
                                     <td>{{ row.commute_miles | miles }}</td>
@@ -951,24 +1008,68 @@
             }
         }
 
+        function setMileageMode(mode) {
+            const modeInput = document.getElementById("mil-entry-mode");
+            const odoBtn = document.getElementById("btn-mode-odometer");
+            const directBtn = document.getElementById("btn-mode-direct");
+            const odoStartWrap = document.getElementById("odo-start-wrap");
+            const odoEndWrap = document.getElementById("odo-end-wrap");
+            const directWrap = document.getElementById("direct-miles-wrap");
+            const odoStart = document.getElementById("mil-odo-start");
+            const odoEnd = document.getElementById("mil-odo-end");
+            const directInput = document.getElementById("mil-total");
+
+            modeInput.value = mode;
+            const isOdo = mode === "odometer";
+            odoBtn.classList.toggle("active", isOdo);
+            directBtn.classList.toggle("active", !isOdo);
+            odoStartWrap.classList.toggle("hidden", !isOdo);
+            odoEndWrap.classList.toggle("hidden", !isOdo);
+            directWrap.classList.toggle("hidden", isOdo);
+            odoStart.required = isOdo;
+            odoEnd.required = isOdo;
+            directInput.required = !isOdo;
+            updateMileagePreview();
+        }
+
         function updateMileagePreview() {
             const preview = document.getElementById("mileage-preview");
             if (!preview) return;
-            const raw = (document.getElementById("mil-total")?.value || "").trim();
+            const mode = document.getElementById("mil-entry-mode")?.value || "odometer";
             const pct = parseInt(document.getElementById("mil-commute")?.value || "0", 10);
             const weekEnding = document.getElementById("mil-week")?.value || "";
 
-            if (!/^\d+$/.test(raw) || parseInt(raw, 10) <= 0) {
-                preview.innerHTML = "Enter whole miles to preview business miles &amp; IRS deduction.";
-                return;
+            let total = 0;
+            if (mode === "odometer") {
+                const rawStart = (document.getElementById("mil-odo-start")?.value || "").trim();
+                const rawEnd = (document.getElementById("mil-odo-end")?.value || "").trim();
+                if (!/^\d+$/.test(rawStart) || !/^\d+$/.test(rawEnd)) {
+                    preview.innerHTML = "Enter your end-of-week odometer reading to preview weekly miles &amp; IRS deduction.";
+                    return;
+                }
+                const startVal = parseInt(rawStart, 10);
+                const endVal = parseInt(rawEnd, 10);
+                if (endVal <= startVal) {
+                    preview.innerHTML = '<span class="negative">Ending odometer must be greater than starting odometer.</span>';
+                    return;
+                }
+                total = endVal - startVal;
+            } else {
+                const raw = (document.getElementById("mil-total")?.value || "").trim();
+                if (!/^\d+$/.test(raw) || parseInt(raw, 10) <= 0) {
+                    preview.innerHTML = "Enter whole miles to preview business miles &amp; IRS deduction.";
+                    return;
+                }
+                total = parseInt(raw, 10);
             }
-            const total = parseInt(raw, 10);
+
             const commute = Math.round(total * (pct / 100) * 100) / 100;
             const business = Math.round((total - commute) * 100) / 100;
             const rate = getIrsRateForDate(weekEnding);
             const deduction = Math.round(business * rate * 100) / 100;
 
-            preview.innerHTML = `Business: <strong>${formatMilesJS(business)} mi</strong> &middot; Commute: <strong>${formatMilesJS(commute)} mi</strong> &middot; Est. IRS: <strong class="positive">${formatMoney(deduction)}</strong> (@$${rate.toFixed(3)}/mi)`;
+            const weeklyPrefix = mode === "odometer" ? `Weekly: <strong>${formatMilesJS(total)} mi</strong> &middot; ` : "";
+            preview.innerHTML = `${weeklyPrefix}Business: <strong>${formatMilesJS(business)} mi</strong> &middot; Commute: <strong>${formatMilesJS(commute)} mi</strong> &middot; Est. IRS: <strong class="positive">${formatMoney(deduction)}</strong> (@$${rate.toFixed(3)}/mi)`;
         }
 
         function filterMileage() {
@@ -1179,7 +1280,14 @@
             const mileageLayout = {
                 ...baseLayout,
                 barmode: "stack",
-                xaxis: { gridcolor: "#334155", type: "category" },
+                margin: { t: 24, r: 16, b: 78, l: 58 },
+                xaxis: {
+                    gridcolor: "#334155",
+                    type: "category",
+                    tickangle: -45,
+                    tickfont: { size: 11 },
+                    automargin: true
+                },
                 yaxis: { gridcolor: "#334155", ticksuffix: " mi" },
                 legend: { orientation: "h", y: 1.12, x: 0 }
             };

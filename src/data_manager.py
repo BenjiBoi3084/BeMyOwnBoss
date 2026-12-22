@@ -27,6 +27,8 @@ INCOME_COLUMNS = ["date", "category", "description", "amount"]
 IMPORTED_COLUMNS = ["row_key", "date", "category", "description", "trip_id", "amount", "source_file"]
 MILEAGE_COLUMNS = [
     "week_ending",
+    "odometer_start",
+    "odometer_end",
     "total_miles",
     "commute_pct",
     "commute_miles",
@@ -185,6 +187,15 @@ def calc_mileage_deduction(business_miles: float, rate: float) -> float:
     return round(float(business_miles) * float(rate), 2)
 
 
+def _clean_opt_int(val) -> str:
+    if pd.isna(val) or str(val).strip() == "":
+        return ""
+    try:
+        return str(int(round(float(val))))
+    except (ValueError, TypeError):
+        return ""
+
+
 def load_mileage() -> pd.DataFrame:
     _ensure_dirs()
     if os.path.exists(MILEAGE_CSV):
@@ -193,6 +204,8 @@ def load_mileage() -> pd.DataFrame:
             if col not in df.columns:
                 df[col] = ""
         df["week_ending"] = df["week_ending"].fillna("").astype(str)
+        df["odometer_start"] = df["odometer_start"].apply(_clean_opt_int)
+        df["odometer_end"] = df["odometer_end"].apply(_clean_opt_int)
         df["total_miles"] = pd.to_numeric(df["total_miles"], errors="coerce").fillna(0).round().astype(int)
         df["commute_pct"] = pd.to_numeric(df["commute_pct"], errors="coerce").fillna(0).round().astype(int)
         df["commute_miles"] = (df["total_miles"] * (df["commute_pct"] / 100.0)).round(2)
@@ -202,11 +215,26 @@ def load_mileage() -> pd.DataFrame:
     return pd.DataFrame(columns=MILEAGE_COLUMNS)
 
 
+def get_latest_odometer(df: pd.DataFrame | None = None) -> int | None:
+    """Return the most recent ending odometer reading (int) or None if unavailable."""
+    mileage_df = load_mileage() if df is None else df
+    if mileage_df.empty or "odometer_end" not in mileage_df.columns:
+        return None
+    valid = mileage_df[mileage_df["odometer_end"].astype(str).str.fullmatch(r"\d+")].copy()
+    if valid.empty:
+        return None
+    valid["_idx"] = valid.index
+    valid = valid.sort_values(["week_ending", "_idx"], ascending=[False, False])
+    return int(valid.iloc[0]["odometer_end"])
+
+
 def add_mileage(
     week_ending: str,
     total_miles: int,
     commute_pct: int,
     notes: str = "",
+    odometer_start: int | None = None,
+    odometer_end: int | None = None,
 ) -> dict:
     _ensure_dirs()
     miles_int = int(total_miles)
@@ -217,6 +245,8 @@ def add_mileage(
     df = load_mileage()
     new_row = {
         "week_ending": week_ending.strip(),
+        "odometer_start": str(int(odometer_start)) if odometer_start is not None else "",
+        "odometer_end": str(int(odometer_end)) if odometer_end is not None else "",
         "total_miles": miles_int,
         "commute_pct": pct_int,
         "commute_miles": commute_miles,
