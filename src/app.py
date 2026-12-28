@@ -69,9 +69,18 @@ def format_miles(value: float) -> str:
     return formatted
 
 
-def format_short_date(date_str: str) -> str:
+def format_short_date(date_str: str, include_year: bool = False) -> str:
     try:
-        return datetime.strptime(str(date_str).strip(), "%Y-%m-%d").strftime("%m/%d/%y")
+        dt = datetime.strptime(str(date_str).strip(), "%Y-%m-%d")
+        label = f"{dt.strftime('%b')} {dt.day}"
+        return f"{label} '{dt.strftime('%y')}" if include_year else label
+    except ValueError:
+        return str(date_str).strip()
+
+
+def format_us_date(date_str: str) -> str:
+    try:
+        return datetime.strptime(str(date_str).strip(), "%Y-%m-%d").strftime("%m/%d/%Y")
     except ValueError:
         return str(date_str).strip()
 
@@ -84,6 +93,7 @@ def most_recent_sunday() -> str:
 
 app.jinja_env.filters["currency"] = format_currency
 app.jinja_env.filters["miles"] = format_miles
+app.jinja_env.filters["us_date"] = format_us_date
 
 
 @app.route("/", methods=["GET"])
@@ -236,8 +246,11 @@ def dashboard():
             .sum()
             .sort_values("week_ending", ascending=True)
         )
+        raw_weeks = weekly_totals["week_ending"].tolist()
+        years = {str(d)[:4] for d in raw_weeks if len(str(d)) >= 4}
+        multi_year = len(years) > 1
         mileage_chart_data = {
-            "weeks": [format_short_date(d) for d in weekly_totals["week_ending"].tolist()],
+            "weeks": [format_short_date(d, include_year=multi_year) for d in raw_weeks],
             "business_miles": [round(float(v), 2) for v in weekly_totals["business_miles"].tolist()],
             "commute_miles": [round(float(v), 2) for v in weekly_totals["commute_miles"].tolist()],
             "total_miles": [int(v) for v in weekly_totals["total_miles"].tolist()],

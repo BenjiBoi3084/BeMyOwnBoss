@@ -743,12 +743,12 @@
                                 <tr
                                     class="mileage-row"
                                     data-date="{{ row.week_ending }}"
-                                    data-search="{{ (row.week_ending ~ ' ' ~ (row.odometer_start or '') ~ ' ' ~ (row.odometer_end or '') ~ ' ' ~ row.notes) | lower }}"
+                                    data-search="{{ (row.week_ending ~ ' ' ~ (row.week_ending | us_date) ~ ' ' ~ (row.odometer_start or '') ~ ' ' ~ (row.odometer_end or '') ~ ' ' ~ row.notes) | lower }}"
                                     data-total="{{ row.total_miles }}"
                                     data-business="{{ row.business_miles }}"
                                     data-deduction="{{ row.est_deduction }}"
                                 >
-                                    <td>{{ row.week_ending }}</td>
+                                    <td>{{ row.week_ending | us_date }}</td>
                                     <td class="mono">
                                         {% if row.odometer_start is not none and row.odometer_end is not none %}
                                             {{ "{:,}".format(row.odometer_start) }} &rarr; {{ "{:,}".format(row.odometer_end) }}
@@ -1280,12 +1280,12 @@
             const mileageLayout = {
                 ...baseLayout,
                 barmode: "stack",
-                margin: { t: 24, r: 16, b: 78, l: 58 },
+                margin: { t: 24, r: 16, b: 68, l: 58 },
                 xaxis: {
                     gridcolor: "#334155",
                     type: "category",
                     tickangle: -45,
-                    tickfont: { size: 11 },
+                    tickfont: { size: 12 },
                     automargin: true
                 },
                 yaxis: { gridcolor: "#334155", ticksuffix: " mi" },

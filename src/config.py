@@ -30,8 +30,8 @@ IMPORTED_INCOME_CSV = os.path.join(DATA_DIR, "imported_income.csv")
 MILEAGE_CSV = os.path.join(DATA_DIR, "mileage.csv")
 UPLOADED_EARNINGS_FILE = os.path.join(DATA_DIR, "spark_earnings.xlsx")
 
-# Commute Settings (e.g., 0.05 for 5%)
-COMMUTE_PERCENTAGE = 0.05
+# Commute Settings (e.g., 0.15 for 15%)
+COMMUTE_PERCENTAGE = 0.15
 DEFAULT_COMMUTE_PCT = int(round(COMMUTE_PERCENTAGE * 100))
 COMMUTE_PERCENTAGE_OPTIONS = list(range(0, 105, 5))
 

@@ -4,15 +4,26 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 if [ ! -x ".venv/bin/python" ]; then
-    echo "Creating macOS virtual environment..."
+    echo "First-time setup: creating Python virtual environment..."
     python3 -m venv .venv
 fi
 
 if ! .venv/bin/python -c "import flask, pandas, openpyxl, plotly" >/dev/null 2>&1; then
-    echo "Installing dependencies from requirements.txt..."
+    echo "Installing required packages (this only happens once and may take a minute)..."
     .venv/bin/pip install -r requirements.txt
 fi
 
 PORT="${PORT:-5050}"
-echo "Starting Be My Own Boss Dashboard at http://127.0.0.1:${PORT}"
+URL="http://127.0.0.1:${PORT}"
+echo ""
+echo "Starting Be My Own Boss Dashboard at ${URL}"
+echo "Keep this window open while using the dashboard. Press Ctrl+C (or close the window) when done."
+echo ""
+
+if command -v open >/dev/null 2>&1; then
+    (sleep 2 && open "${URL}") >/dev/null 2>&1 &
+elif command -v xdg-open >/dev/null 2>&1; then
+    (sleep 2 && xdg-open "${URL}") >/dev/null 2>&1 &
+fi
+
 exec .venv/bin/python src/app.py
