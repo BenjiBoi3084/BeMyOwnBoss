@@ -353,10 +353,11 @@ class BulkReceiptManager:
                         "Gemini rate limit persisted after retries — paused cleanly. Click Resume later or enable Local OCR fallback.",
                     )
 
-                # Non-rate-limit error
+                # Non-rate-limit error (including timeout)
+                print(f"[BulkScan] Gemini error on {orig_name}: {exc}", flush=True)
                 if fallback_to_ocr and mime != "application/pdf":
                     fb = scan_receipt(file_bytes, orig_name, categories, api_key="", engine="local_ocr")
-                    fb["warning"] = f"Gemini error ({exc}); fell back to Local OCR."
+                    fb["warning"] = f"Gemini timed out/failed ({exc}); fell back to Local OCR."
                     return fb, None
                 raise
 

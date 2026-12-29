@@ -344,7 +344,7 @@ def _scan_with_gemini(
         "required": ["date", "amount", "description", "category"],
     }
 
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options={"timeout": 45_000})
 
     if hasattr(client, "interactions"):
         file_b64 = base64.b64encode(upload_bytes).decode("utf-8")
@@ -366,6 +366,7 @@ def _scan_with_gemini(
                 "schema": schema,
             },
             store=False,
+            timeout=45.0,
         )
         output_text = interaction.output_text or "{}"
     else:
