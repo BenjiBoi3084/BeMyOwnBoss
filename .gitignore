@@ -5,9 +5,10 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Personal financial data, receipts & backups
+# Personal financial data, receipts, statements & backups
 data/
 receipts/
+statements/
 backups/
 
 # Legacy generated static dashboard (root only — keep templates/dashboard.html)

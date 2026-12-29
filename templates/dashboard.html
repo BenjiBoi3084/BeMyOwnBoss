@@ -885,6 +885,13 @@
             align-items: end;
             margin-bottom: 12px;
         }
+        .statement-form-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 1.3fr) auto;
+            gap: 10px;
+            align-items: end;
+            margin-bottom: 14px;
+        }
         .bulk-progress-box {
             background: var(--bg);
             border: 1px solid var(--border);
@@ -996,7 +1003,8 @@
         @media (max-width: 900px) {
             .split-form-table,
             .bulk-upload-row,
-            .bulk-controls-grid {
+            .bulk-controls-grid,
+            .statement-form-grid {
                 grid-template-columns: 1fr;
             }
         }
@@ -1159,7 +1167,7 @@
                 <form action="{{ url_for('handle_clear_all_data') }}" method="POST">
                     <label class="checkbox-row">
                         <input type="checkbox" name="clear_receipts">
-                        Also delete uploaded receipt files
+                        Also delete uploaded receipt and bank statement files
                     </label>
                     <div class="modal-actions">
                         <button type="button" class="btn-clear" onclick="closeClearModal()">Cancel</button>
@@ -1931,6 +1939,80 @@
                     <summary id="bulk-autolinked-summary">Auto-linked receipts</summary>
                     <ul id="bulk-autolinked-list" class="auto-linked-list"></ul>
                 </details>
+            </section>
+
+            <!-- Bank & Card Statements Archive -->
+            <section class="card full-card" id="bank-statements">
+                <div class="card-header">
+                    <div>
+                        <h2>Bank &amp; Card Statements</h2>
+                        <span class="kpi-sub">Store monthly bank or credit card statements as tax backup (no parsing). Click any file to open — automatically included in <strong>Backup All Data (.zip)</strong>.</span>
+                    </div>
+                    <span class="badge">{{ statement_rows | length }} file{{ '' if (statement_rows | length) == 1 else 's' }}</span>
+                </div>
+
+                <form action="{{ url_for('handle_upload_statement') }}" method="POST" enctype="multipart/form-data">
+                    <input type="hidden" name="active_tab" value="expenses">
+                    <div class="statement-form-grid">
+                        <div class="form-group">
+                            <label for="stmt-period">Statement Month (optional)</label>
+                            <input id="stmt-period" type="month" name="statement_period">
+                        </div>
+                        <div class="form-group">
+                            <label for="stmt-account">Bank / Card (optional)</label>
+                            <input id="stmt-account" type="text" name="account_name" placeholder="e.g., Chase Checking, Capital One">
+                        </div>
+                        <div class="form-group">
+                            <label for="stmt-notes">Notes (optional)</label>
+                            <input id="stmt-notes" type="text" name="notes" placeholder="e.g., 2026 fuel card backup">
+                        </div>
+                        <div class="form-group">
+                            <label for="stmt-files">Statement File(s) (PDF, Image, CSV)</label>
+                            <input id="stmt-files" type="file" name="statement_files" accept=".pdf,image/*,.heic,.heif,.csv" multiple required>
+                        </div>
+                        <button type="submit" class="btn btn-secondary">Upload Statement(s)</button>
+                    </div>
+                </form>
+
+                {% if statement_rows %}
+                    <div class="table-scroll">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Period</th>
+                                    <th>Bank / Card</th>
+                                    <th>Statement File</th>
+                                    <th>Notes</th>
+                                    <th>Uploaded</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for row in statement_rows %}
+                                    <tr>
+                                        <td>{{ row.statement_period | statement_period }}</td>
+                                        <td>{{ row.account_name or "—" }}</td>
+                                        <td>
+                                            <a class="receipt-link" href="{{ url_for('serve_statement', filename=row.filename) }}" target="_blank" rel="noopener">
+                                                {{ row.original_filename }}
+                                            </a>
+                                        </td>
+                                        <td>{{ row.notes or "—" }}</td>
+                                        <td class="mono">{{ row.uploaded_at | us_date }}</td>
+                                        <td>
+                                            <form action="{{ url_for('handle_delete_statement', row_id=row.id) }}" method="POST">
+                                                <input type="hidden" name="active_tab" value="expenses">
+                                                <button type="submit" class="btn-delete">Delete</button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <div class="empty">No bank or card statements uploaded yet. Upload one or more PDF/image statements above for safekeeping and tax backups.</div>
+                {% endif %}
             </section>
         </div>
     </div>

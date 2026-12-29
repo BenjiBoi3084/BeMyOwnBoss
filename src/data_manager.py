@@ -25,6 +25,8 @@ from src.config import (
     MILEAGE_CSV,
     RECEIPTS_DIR,
     SETTINGS_FILE,
+    STATEMENTS_CSV,
+    STATEMENTS_DIR,
     UPLOADED_EARNINGS_FILE,
 )
 
@@ -32,6 +34,7 @@ EXPENSE_COLUMNS = ["date", "category", "description", "amount", "receipt_filenam
 INCOME_COLUMNS = ["date", "category", "description", "amount"]
 IMPORTED_COLUMNS = ["row_key", "date", "category", "description", "trip_id", "amount", "source_file"]
 DAILY_HOURS_COLUMNS = ["date", "hours", "source"]
+STATEMENT_COLUMNS = ["statement_period", "account_name", "notes", "original_filename", "filename", "uploaded_at"]
 MILEAGE_COLUMNS = [
     "week_ending",
     "odometer_start",
@@ -47,6 +50,7 @@ MILEAGE_COLUMNS = [
 def _ensure_dirs() -> None:
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(RECEIPTS_DIR, exist_ok=True)
+    os.makedirs(STATEMENTS_DIR, exist_ok=True)
 
 
 def _safe_filename(filename: str) -> str:
@@ -584,6 +588,81 @@ def save_receipt_file(file_storage) -> str:
     return filename
 
 
+def load_statements() -> pd.DataFrame:
+    _ensure_dirs()
+    if os.path.exists(STATEMENTS_CSV):
+        df = pd.read_csv(STATEMENTS_CSV)
+        for col in STATEMENT_COLUMNS:
+            if col not in df.columns:
+                df[col] = ""
+        for col in STATEMENT_COLUMNS:
+            df[col] = df[col].astype(object).fillna("").astype(str).str.strip()
+        return df[STATEMENT_COLUMNS]
+    return pd.DataFrame(columns=STATEMENT_COLUMNS)
+
+
+def save_statement_file(file_storage) -> tuple[str, str]:
+    """Save an uploaded bank/card statement to STATEMENTS_DIR.
+
+    Returns (saved_filename, original_filename).
+    """
+    if not file_storage or not file_storage.filename:
+        return "", ""
+    _ensure_dirs()
+    orig_name = os.path.basename(file_storage.filename)
+    filename = _safe_filename(orig_name)
+    dest_path = os.path.join(STATEMENTS_DIR, filename)
+    file_storage.save(dest_path)
+    converted = _convert_heic_to_jpeg(dest_path, STATEMENTS_DIR, filename)
+    if converted:
+        try:
+            os.remove(dest_path)
+        except OSError:
+            pass
+        return converted, orig_name
+    return filename, orig_name
+
+
+def add_statement(
+    filename: str,
+    original_filename: str,
+    statement_period: str = "",
+    account_name: str = "",
+    notes: str = "",
+) -> None:
+    _ensure_dirs()
+    df = load_statements()
+    new_row = {
+        "statement_period": statement_period.strip(),
+        "account_name": account_name.strip(),
+        "notes": notes.strip(),
+        "original_filename": original_filename.strip(),
+        "filename": filename.strip(),
+        "uploaded_at": datetime.now().strftime("%Y-%m-%d"),
+    }
+    df = pd.concat([df, pd.DataFrame([new_row])], ignore_index=True)
+    df.to_csv(STATEMENTS_CSV, index=False)
+
+
+def delete_statement(row_index: int) -> bool:
+    df = load_statements()
+    if 0 <= row_index < len(df):
+        target_file = str(df.at[row_index, "filename"]).strip()
+        df = df.drop(index=row_index).reset_index(drop=True)
+        df.to_csv(STATEMENTS_CSV, index=False)
+        if target_file:
+            still_used = (df["filename"].astype(str).str.strip() == target_file).any()
+            if not still_used:
+                full_path = os.path.join(STATEMENTS_DIR, os.path.basename(target_file))
+                if os.path.isfile(full_path):
+                    try:
+                        os.remove(full_path)
+                    except OSError:
+                        pass
+        return True
+    return False
+
+
 def _parse_spark_excel_with_hours(
     path: str, source_name: str | None = None
 ) -> tuple[pd.DataFrame, dict[str, float]]:
@@ -836,14 +915,22 @@ def find_latest_earnings_file() -> str | None:
 
 
 def create_backup_zip(save_copy: bool = True, prefix: str = "BeMyOwnBoss_Backup") -> tuple[io.BytesIO, str]:
-    """Create a zip archive containing all CSV logs, Spark Excel export, and receipts."""
+    """Create a zip archive containing all CSV logs, Spark Excel export, receipts, and bank statements."""
     os.makedirs(BACKUPS_DIR, exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     filename = f"{prefix}_{stamp}.zip"
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for path in (EXPENSES_CSV, INCOME_CSV, IMPORTED_INCOME_CSV, DAILY_HOURS_CSV, MILEAGE_CSV, UPLOADED_EARNINGS_FILE):
+        for path in (
+            EXPENSES_CSV,
+            INCOME_CSV,
+            IMPORTED_INCOME_CSV,
+            DAILY_HOURS_CSV,
+            MILEAGE_CSV,
+            STATEMENTS_CSV,
+            UPLOADED_EARNINGS_FILE,
+        ):
             if os.path.exists(path):
                 zf.write(path, arcname=os.path.join("data", os.path.basename(path)))
 
@@ -852,6 +939,12 @@ def create_backup_zip(save_copy: bool = True, prefix: str = "BeMyOwnBoss_Backup"
                 full_path = os.path.join(RECEIPTS_DIR, entry)
                 if os.path.isfile(full_path):
                     zf.write(full_path, arcname=os.path.join("receipts", entry))
+
+        if os.path.isdir(STATEMENTS_DIR):
+            for entry in os.listdir(STATEMENTS_DIR):
+                full_path = os.path.join(STATEMENTS_DIR, entry)
+                if os.path.isfile(full_path):
+                    zf.write(full_path, arcname=os.path.join("statements", entry))
 
     buf.seek(0)
     if save_copy:
@@ -867,15 +960,25 @@ def clear_all_data(clear_receipts: bool = False) -> str:
     """Save a safety backup first, then reset all data files for a fresh year."""
     _, backup_name = create_backup_zip(save_copy=True, prefix="BeMyOwnBoss_PreClear_SafetyBackup")
 
-    for path in (EXPENSES_CSV, INCOME_CSV, IMPORTED_INCOME_CSV, DAILY_HOURS_CSV, MILEAGE_CSV, UPLOADED_EARNINGS_FILE):
+    for path in (
+        EXPENSES_CSV,
+        INCOME_CSV,
+        IMPORTED_INCOME_CSV,
+        DAILY_HOURS_CSV,
+        MILEAGE_CSV,
+        STATEMENTS_CSV,
+        UPLOADED_EARNINGS_FILE,
+    ):
         if os.path.exists(path):
             os.remove(path)
 
-    if clear_receipts and os.path.isdir(RECEIPTS_DIR):
-        for entry in os.listdir(RECEIPTS_DIR):
-            full_path = os.path.join(RECEIPTS_DIR, entry)
-            if os.path.isfile(full_path):
-                os.remove(full_path)
+    if clear_receipts:
+        for folder in (RECEIPTS_DIR, STATEMENTS_DIR):
+            if os.path.isdir(folder):
+                for entry in os.listdir(folder):
+                    full_path = os.path.join(folder, entry)
+                    if os.path.isfile(full_path):
+                        os.remove(full_path)
 
     return backup_name
 
@@ -886,15 +989,16 @@ ALLOWED_BACKUP_DATA_FILES = {
     os.path.basename(IMPORTED_INCOME_CSV): IMPORTED_INCOME_CSV,
     os.path.basename(DAILY_HOURS_CSV): DAILY_HOURS_CSV,
     os.path.basename(MILEAGE_CSV): MILEAGE_CSV,
+    os.path.basename(STATEMENTS_CSV): STATEMENTS_CSV,
     os.path.basename(UPLOADED_EARNINGS_FILE): UPLOADED_EARNINGS_FILE,
 }
 
 
 def restore_backup_zip(file_storage) -> tuple[int, int, str]:
-    """Safely restore data CSVs, Spark Excel export, and receipts from a backup .zip.
+    """Safely restore data CSVs, Spark Excel export, receipts, and bank statements from a backup .zip.
 
     Automatically saves a pre-restore safety backup first.
-    Returns (data_files_restored, receipts_restored, safety_backup_filename).
+    Returns (data_files_restored, attachment_files_restored, safety_backup_filename).
     """
     _ensure_dirs()
     raw_bytes = file_storage.read()
@@ -907,7 +1011,7 @@ def restore_backup_zip(file_storage) -> tuple[int, int, str]:
 
     with zf:
         data_members: list[tuple[zipfile.ZipInfo, str]] = []
-        receipt_members: list[tuple[zipfile.ZipInfo, str]] = []
+        attachment_members: list[tuple[zipfile.ZipInfo, str]] = []
 
         for info in zf.infolist():
             if info.is_dir():
@@ -925,11 +1029,15 @@ def restore_backup_zip(file_storage) -> tuple[int, int, str]:
             elif len(parts) == 2 and parts[0].lower() == "receipts":
                 safe_base = os.path.basename(base)
                 if safe_base and safe_base not in (".", ".."):
-                    receipt_members.append((info, os.path.join(RECEIPTS_DIR, safe_base)))
+                    attachment_members.append((info, os.path.join(RECEIPTS_DIR, safe_base)))
+            elif len(parts) == 2 and parts[0].lower() == "statements":
+                safe_base = os.path.basename(base)
+                if safe_base and safe_base not in (".", ".."):
+                    attachment_members.append((info, os.path.join(STATEMENTS_DIR, safe_base)))
 
-        if not data_members and not receipt_members:
+        if not data_members and not attachment_members:
             raise ValueError(
-                "No Be My Own Boss data or receipt files were found inside that .zip backup."
+                "No Be My Own Boss data, receipt, or statement files were found inside that .zip backup."
             )
 
         _, safety_backup = create_backup_zip(
@@ -946,8 +1054,8 @@ def restore_backup_zip(file_storage) -> tuple[int, int, str]:
             with zf.open(info, "r") as src, open(dest_path, "wb") as dst:
                 dst.write(src.read())
 
-        for info, dest_path in receipt_members:
+        for info, dest_path in attachment_members:
             with zf.open(info, "r") as src, open(dest_path, "wb") as dst:
                 dst.write(src.read())
 
-    return len(data_members), len(receipt_members), safety_backup
+    return len(data_members), len(attachment_members), safety_backup

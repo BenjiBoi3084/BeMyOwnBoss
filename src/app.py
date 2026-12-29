@@ -30,11 +30,13 @@ from src.config import (
     INCOME_CATEGORIES,
     IRS_MILEAGE_RATES,
     RECEIPTS_DIR,
+    STATEMENTS_DIR,
 )
 from src.data_manager import (
     add_expense,
     add_income,
     add_mileage,
+    add_statement,
     attach_receipt_to_expense,
     bulk_set_daily_hours,
     calc_mileage_deduction,
@@ -43,6 +45,7 @@ from src.data_manager import (
     delete_expense,
     delete_income,
     delete_mileage,
+    delete_statement,
     find_matching_unattached_expenses,
     get_daily_hours_map,
     get_gemini_api_key,
@@ -55,9 +58,11 @@ from src.data_manager import (
     load_imported_income,
     load_manual_income,
     load_mileage,
+    load_statements,
     restore_backup_zip,
     save_receipt_file,
     save_scanner_preferences,
+    save_statement_file,
     set_daily_hours,
     set_gemini_api_key,
 )
@@ -102,6 +107,16 @@ def format_us_date(date_str: str) -> str:
         return str(date_str).strip()
 
 
+def format_statement_period(period_str: str) -> str:
+    cleaned = str(period_str or "").strip()
+    if not cleaned:
+        return "—"
+    try:
+        return datetime.strptime(cleaned, "%Y-%m").strftime("%b %Y")
+    except ValueError:
+        return cleaned
+
+
 def most_recent_sunday() -> str:
     today = datetime.now().date()
     days_since_sunday = (today.weekday() + 1) % 7
@@ -131,6 +146,7 @@ app.jinja_env.filters["currency"] = format_currency
 app.jinja_env.filters["miles"] = format_miles
 app.jinja_env.filters["hours"] = format_miles
 app.jinja_env.filters["us_date"] = format_us_date
+app.jinja_env.filters["statement_period"] = format_statement_period
 
 
 @app.route("/", methods=["GET"])
@@ -139,6 +155,7 @@ def dashboard():
     income_df = load_manual_income()
     imported_df, spark_source = load_imported_income()
     mileage_df = load_mileage()
+    statements_df = load_statements()
 
     spark_total = float(imported_df["amount"].sum()) if not imported_df.empty else 0.0
     manual_income_total = float(income_df["amount"].sum()) if not income_df.empty else 0.0
@@ -333,6 +350,26 @@ def dashboard():
     gemini_model_labels = {mid: label.split(" (")[0] for mid, label in GEMINI_VISION_MODELS}
     active_gemini_model_short = gemini_model_labels.get(scanner_prefs["gemini_model"], scanner_prefs["gemini_model"])
 
+    # Saved bank & card statements (newest period / newest upload first)
+    statement_rows = []
+    if not statements_df.empty:
+        for idx, row in statements_df.iterrows():
+            statement_rows.append(
+                {
+                    "id": int(idx),
+                    "statement_period": str(row["statement_period"]),
+                    "account_name": str(row["account_name"]),
+                    "notes": str(row["notes"]),
+                    "original_filename": str(row["original_filename"]) or str(row["filename"]),
+                    "filename": str(row["filename"]),
+                    "uploaded_at": str(row["uploaded_at"]),
+                }
+            )
+        statement_rows.sort(
+            key=lambda r: (r["statement_period"] or "", r["uploaded_at"] or "", r["id"]),
+            reverse=True,
+        )
+
     expenses_picker = [
         {
             "id": r["id"],
@@ -387,6 +424,7 @@ def dashboard():
         commute_pct_options=COMMUTE_PERCENTAGE_OPTIONS,
         default_commute_pct=DEFAULT_COMMUTE_PCT,
         expenses_rows=expenses_rows,
+        statement_rows=statement_rows,
         income_rows=income_rows,
         imported_rows=imported_rows,
         mileage_rows=mileage_rows,
@@ -795,6 +833,55 @@ def handle_clear_all_data():
 @app.route("/receipts/<path:filename>")
 def serve_receipt(filename: str):
     return send_from_directory(RECEIPTS_DIR, filename)
+
+
+@app.route("/statements/<path:filename>")
+def serve_statement(filename: str):
+    return send_from_directory(STATEMENTS_DIR, filename)
+
+
+@app.route("/upload-statement", methods=["POST"])
+def handle_upload_statement():
+    files = [f for f in request.files.getlist("statement_files") if f and f.filename]
+    if not files:
+        flash("Please choose one or more bank or card statement files to upload.", "error")
+        return _redirect_tab("expenses")
+
+    statement_period = request.form.get("statement_period", "").strip()
+    account_name = request.form.get("account_name", "").strip()
+    notes = request.form.get("notes", "").strip()
+
+    saved_count = 0
+    for f in files:
+        saved_name, orig_name = save_statement_file(f)
+        if saved_name:
+            add_statement(
+                filename=saved_name,
+                original_filename=orig_name,
+                statement_period=statement_period,
+                account_name=account_name,
+                notes=notes,
+            )
+            saved_count += 1
+
+    if saved_count == 0:
+        flash("No statement files could be saved.", "error")
+    else:
+        flash(
+            f"Saved {saved_count} bank/card statement{'s' if saved_count != 1 else ''}. "
+            "Included automatically in Backup All Data (.zip).",
+            "success",
+        )
+    return _redirect_tab("expenses")
+
+
+@app.route("/delete-statement/<int:row_id>", methods=["POST"])
+def handle_delete_statement(row_id: int):
+    if delete_statement(row_id):
+        flash("Bank statement removed.", "success")
+    else:
+        flash("Could not find that bank statement.", "error")
+    return _redirect_tab("expenses")
 
 
 @app.route("/scan-receipt", methods=["POST"])

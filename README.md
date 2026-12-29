@@ -55,6 +55,7 @@ This dashboard runs on Python (free from python.org).
 - **Log Manual Income:** Add cash tips or other earnings anytime on the **Income** tab.
 - **Log Weekly Mileage (Sundays):** Open the **Mileage** tab, enter your end-of-week odometer reading (Start Odometer auto-fills after your first week!) or toggle to **Weekly Miles**, choose your commute percentage in 5% increments (defaults to 15%), and save. Estimated IRS standard mileage deductions are tracked separately from Net Profit so you can compare standard mileage vs. actual vehicle expenses at tax time.
 - **Log Expenses & Scan Receipts (Single or Bulk Overnight):** Open the **Expenses** tab to log expenses or attach a receipt photo/PDF and click **Scan Receipt to Autofill** (with one-click **Link Receipt** matching for already-logged expenses). For large backlogs, use **Bulk Receipt Import & Review Queue** to upload dozens of receipts at once: exact matches (same date, amount, and merchant/category) auto-link automatically, while close matches and new expenses wait in a checkbox **Needs Review** table with **Approve Selected** and **Approve All Ready** buttons. You can switch between **Gemini AI** and **Local OCR** anytime and toggle whether Gemini falls back to Local OCR if an API error or daily quota limit occurs.
+- **Bank & Card Statements Archive:** On the **Expenses** tab, upload monthly bank or credit card statements (PDFs, images, or CSVs) for tax backup without any parsing — click any file to view it in your browser, and every statement is automatically included in **Backup All Data (.zip)** and **Restore Backup (.zip)** (and excluded from Git).
 - **Export for Taxes (`.xlsx`):** Click **Export for Taxes (.xlsx)** to download a formatted Excel workbook with `All Expenses`, `Tax Summary`, and `Weekly Mileage` tabs.
 - **Backup, Restore & New Year Reset:** Click the `☰` menu in the top right to download a full `.zip` backup, **restore** a previous `.zip` backup (your current data is automatically backed up first), configure **Receipt Scanner** settings, or clear data for a new tax year.
 
@@ -110,7 +111,7 @@ Settings live in `src/config.py` and support optional environment variables:
 - `RECEIPTS_DIR` (default: `<project>/receipts`)
 - `GEMINI_API_KEY` (optional — enables Gemini AI receipt scanning instead of Local OCR)
 
-> **Privacy note:** `data/`, `receipts/`, and `backups/` are excluded in `.gitignore` so personal financial records stay local and are never committed to Git.
+> **Privacy note:** `data/`, `receipts/`, `statements/`, and `backups/` are excluded in `.gitignore` so personal financial records stay local and are never committed to Git.
 
 > **Disclaimer:** This is a personal project provided as-is under the MIT License. Use at your own risk and always verify tax figures with a qualified tax professional.
 
