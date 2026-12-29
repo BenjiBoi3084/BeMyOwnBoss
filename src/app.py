@@ -25,6 +25,8 @@ from src.config import (
     COMMUTE_PERCENTAGE_OPTIONS,
     DEFAULT_COMMUTE_PCT,
     EXPENSE_CATEGORIES,
+    GEMINI_VISION_MODEL_IDS,
+    GEMINI_VISION_MODELS,
     INCOME_CATEGORIES,
     IRS_MILEAGE_RATES,
     RECEIPTS_DIR,
@@ -328,6 +330,8 @@ def dashboard():
     top_expense_amount = cat_chart_data["amounts"][0] if cat_chart_data["amounts"] else 0.0
     scanner_prefs = get_scanner_preferences()
     bulk_status = _decorate_bulk_status(bulk_scanner.get_status(refresh_matches=True))
+    gemini_model_labels = {mid: label.split(" (")[0] for mid, label in GEMINI_VISION_MODELS}
+    active_gemini_model_short = gemini_model_labels.get(scanner_prefs["gemini_model"], scanner_prefs["gemini_model"])
 
     return render_template(
         "dashboard.html",
@@ -335,6 +339,9 @@ def dashboard():
         gemini_configured=scanner_prefs["has_api_key"],
         gemini_key_source=scanner_prefs["key_source"],
         scanner_engine=scanner_prefs["engine"],
+        gemini_model=scanner_prefs["gemini_model"],
+        gemini_model_short=active_gemini_model_short,
+        gemini_models=GEMINI_VISION_MODELS,
         fallback_to_ocr=scanner_prefs["fallback_to_ocr"],
         bulk_status=bulk_status,
         bulk_status_json=json.dumps(bulk_status),
@@ -794,6 +801,8 @@ def handle_scan_receipt():
     prefs = get_scanner_preferences()
     req_engine = request.form.get("engine", "").strip().lower()
     engine = req_engine if req_engine in ("gemini", "local_ocr") else prefs["engine"]
+    req_model = request.form.get("gemini_model", "").strip()
+    gemini_model = req_model if req_model in GEMINI_VISION_MODEL_IDS else prefs["gemini_model"]
     req_fallback = request.form.get("fallback_to_ocr")
     fallback_to_ocr = (
         req_fallback.lower() in ("1", "true", "on", "yes")
@@ -808,6 +817,7 @@ def handle_scan_receipt():
             api_key=api_key,
             engine=engine,
             fallback_to_ocr=fallback_to_ocr,
+            model=gemini_model,
         )
         matches = find_matching_unattached_expenses(
             amount=result.get("amount"),
@@ -855,6 +865,7 @@ def handle_gemini_key_settings():
 
     api_key = request.form.get("gemini_api_key", "").strip()
     selected_engine = request.form.get("scanner_engine", "").strip().lower()
+    selected_model = request.form.get("gemini_model", "").strip()
     fallback_checked = request.form.get("fallback_to_ocr") == "on"
 
     if api_key:
@@ -870,8 +881,9 @@ def handle_gemini_key_settings():
     prefs = save_scanner_preferences(
         engine=selected_engine if selected_engine in ("gemini", "local_ocr") else None,
         fallback_to_ocr=fallback_checked,
+        gemini_model=selected_model if selected_model in GEMINI_VISION_MODEL_IDS else None,
     )
-    engine_label = "Gemini AI" if prefs["engine"] == "gemini" else "Local OCR"
+    engine_label = f"Gemini AI ({prefs['gemini_model']})" if prefs["engine"] == "gemini" else "Local OCR"
     fb_label = "with Local OCR fallback ON" if prefs["fallback_to_ocr"] else "with Local OCR fallback OFF"
     key_note = "API key saved locally. " if api_key else ""
     flash(f"{key_note}Receipt scanner set to {engine_label} ({fb_label}).", "success")
@@ -893,7 +905,10 @@ def handle_bulk_receipts_upload():
     engine = request.form.get("engine", prefs["engine"]).strip().lower()
     if engine not in ("gemini", "local_ocr"):
         engine = prefs["engine"]
+    req_model = request.form.get("gemini_model", "").strip()
+    gemini_model = req_model if req_model in GEMINI_VISION_MODEL_IDS else prefs["gemini_model"]
     fallback_to_ocr = request.form.get("fallback_to_ocr") in ("on", "true", "1", "yes")
+    skip_duplicates = request.form.get("skip_duplicates", "1") in ("on", "true", "1", "yes")
     auto_start = request.form.get("auto_start", "1") != "0"
 
     try:
@@ -908,28 +923,34 @@ def handle_bulk_receipts_upload():
         flash(msg, "error")
         return _redirect_tab("expenses")
 
-    save_scanner_preferences(engine=engine, fallback_to_ocr=fallback_to_ocr)
-    added = bulk_scanner.enqueue_files(
+    save_scanner_preferences(engine=engine, fallback_to_ocr=fallback_to_ocr, gemini_model=gemini_model)
+    added, skipped_dups = bulk_scanner.enqueue_files(
         valid_files,
         engine=engine,
         fallback_to_ocr=fallback_to_ocr,
         delay_seconds=delay_seconds,
         auto_start=auto_start,
+        gemini_model=gemini_model,
+        skip_duplicates=skip_duplicates,
     )
     if is_fetch:
         return jsonify(
             {
                 "ok": True,
                 "added": added,
+                "skipped_duplicates": skipped_dups,
                 "status": _decorate_bulk_status(bulk_scanner.get_status(refresh_matches=False)),
             }
         )
 
-    if added == 0:
+    if added == 0 and skipped_dups > 0:
+        flash(f"All {skipped_dups} selected receipt(s) were already scanned or matched — 0 API calls used.", "success")
+    elif added == 0:
         flash("No non-empty receipt files were queued.", "error")
     else:
         mode_name = "Gemini AI" if engine == "gemini" else "Local OCR"
-        flash(f"Queued {added} receipt(s) for background scanning ({mode_name}).", "success")
+        skip_note = f" ({skipped_dups} already-scanned duplicate(s) skipped)" if skipped_dups else ""
+        flash(f"Queued {added} receipt(s) for background scanning ({mode_name}){skip_note}.", "success")
     return _redirect_tab("expenses")
 
 
@@ -947,15 +968,65 @@ def handle_bulk_receipts_pause():
 def handle_bulk_receipts_resume():
     data = request.get_json(silent=True) or request.form
     engine = str(data.get("engine", "")).strip().lower() or None
+    req_model = str(data.get("gemini_model", "")).strip()
+    gemini_model = req_model if req_model in GEMINI_VISION_MODEL_IDS else None
     fb_raw = data.get("fallback_to_ocr")
     fallback = None
     if fb_raw is not None:
         fallback = fb_raw if isinstance(fb_raw, bool) else str(fb_raw).lower() in ("1", "true", "on", "yes")
     delay_raw = data.get("delay_seconds")
     delay = int(delay_raw) if delay_raw is not None and str(delay_raw).isdigit() else None
-    if engine in ("gemini", "local_ocr") or fallback is not None:
-        save_scanner_preferences(engine=engine, fallback_to_ocr=fallback)
-    return jsonify(_decorate_bulk_status(bulk_scanner.resume(engine=engine, fallback_to_ocr=fallback, delay_seconds=delay)))
+    if engine in ("gemini", "local_ocr") or fallback is not None or gemini_model:
+        save_scanner_preferences(engine=engine, fallback_to_ocr=fallback, gemini_model=gemini_model)
+    return jsonify(
+        _decorate_bulk_status(
+            bulk_scanner.resume(
+                engine=engine,
+                fallback_to_ocr=fallback,
+                delay_seconds=delay,
+                gemini_model=gemini_model,
+            )
+        )
+    )
+
+
+@app.route("/bulk-receipts/rescan", methods=["POST"])
+def handle_bulk_receipts_rescan():
+    data = request.get_json(silent=True) or {}
+    prefs = get_scanner_preferences()
+    item_ids = data.get("item_ids") or []
+    only_ocr_or_failed = bool(data.get("only_ocr_or_failed", False))
+
+    engine = str(data.get("engine", "")).strip().lower() or prefs["engine"]
+    if engine not in ("gemini", "local_ocr"):
+        engine = prefs["engine"]
+    req_model = str(data.get("gemini_model", "")).strip()
+    gemini_model = req_model if req_model in GEMINI_VISION_MODEL_IDS else prefs["gemini_model"]
+
+    fb_raw = data.get("fallback_to_ocr")
+    fallback = (
+        fb_raw
+        if isinstance(fb_raw, bool)
+        else (str(fb_raw).lower() in ("1", "true", "on", "yes") if fb_raw is not None else prefs["fallback_to_ocr"])
+    )
+    delay_raw = data.get("delay_seconds")
+    delay = int(delay_raw) if delay_raw is not None and str(delay_raw).isdigit() else None
+
+    if engine == "gemini" and not prefs["has_api_key"]:
+        return jsonify({"ok": False, "error": "Add a Gemini API key in ☰ → Receipt Scanner first."}), 400
+
+    save_scanner_preferences(engine=engine, fallback_to_ocr=fallback, gemini_model=gemini_model)
+    requeued, status = bulk_scanner.rescan_items(
+        item_ids=item_ids if isinstance(item_ids, list) else [],
+        only_ocr_or_failed=only_ocr_or_failed,
+        engine=engine,
+        fallback_to_ocr=fallback,
+        delay_seconds=delay,
+        gemini_model=gemini_model,
+    )
+    if requeued == 0:
+        return jsonify({"ok": False, "error": "No eligible review receipts found to re-scan."}), 400
+    return jsonify({"ok": True, "requeued": requeued, "status": _decorate_bulk_status(status)})
 
 
 @app.route("/bulk-receipts/cancel", methods=["POST"])

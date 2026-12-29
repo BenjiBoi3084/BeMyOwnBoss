@@ -34,8 +34,19 @@ RECEIPT_QUEUE_DIR = os.path.join(DATA_DIR, "receipt_queue")
 BULK_SCAN_STATE_FILE = os.path.join(DATA_DIR, "bulk_scan_state.json")
 UPLOADED_EARNINGS_FILE = os.path.join(DATA_DIR, "spark_earnings.xlsx")
 
-# Optional Gemini Vision model for receipt scanning (used only when an API key is configured)
-GEMINI_MODEL = "gemini-helium"
+# Optional Gemini Vision models for receipt scanning (used only when an API key is configured)
+# Ordered with highest free-tier RPD/RPM models first so bulk scans work smoothly out of the box
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_VISION_MODELS = [
+    ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (Recommended — 15 RPM / 500/day free)"),
+    ("gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite (Fast — 15 RPM / 500/day free)"),
+    ("gemini-4-hydrogen", "Gemini 4 Hydrogen (Highest Accuracy — 5 RPM / 20/day free)"),
+    ("gemini-helium", "Gemini Helium (High Accuracy — 5 RPM / 20/day free)"),
+    ("gemini-3.8-flash", "Gemini 3.8 Flash (Balanced — 5 RPM / 20/day free)"),
+    ("gemini-3.6-flash", "Gemini 3.6 Flash (Balanced — 5 RPM / 20/day free)"),
+    ("gemini-3-flash-preview", "Gemini 3 Flash (Legacy — 5 RPM / 20/day free)"),
+]
+GEMINI_VISION_MODEL_IDS = {model_id for model_id, _ in GEMINI_VISION_MODELS}
 
 # Commute Settings (e.g., 0.15 for 15%)
 COMMUTE_PERCENTAGE = 0.15

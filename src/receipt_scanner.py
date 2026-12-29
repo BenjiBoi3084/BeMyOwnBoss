@@ -257,7 +257,7 @@ def _scan_with_local_ocr(file_bytes: bytes, filename: str, categories: list[str]
     return parsed
 
 
-def _normalize_gemini_result(raw: dict, categories: list[str]) -> dict:
+def _normalize_gemini_result(raw: dict, categories: list[str], model: str = GEMINI_MODEL) -> dict:
     date_str = str(raw.get("date") or "").strip()
     if date_str:
         date_str = _parse_date_from_text(date_str) or (
@@ -288,6 +288,7 @@ def _normalize_gemini_result(raw: dict, categories: list[str]) -> dict:
         "description": description,
         "category": category,
         "engine": "gemini",
+        "model": model,
         "raw_text": "",
         "warning": "",
     }
@@ -316,10 +317,15 @@ def _prepare_image_for_gemini(file_bytes: bytes, mime_type: str) -> tuple[bytes,
 
 
 def _scan_with_gemini(
-    file_bytes: bytes, filename: str, categories: list[str], api_key: str
+    file_bytes: bytes,
+    filename: str,
+    categories: list[str],
+    api_key: str,
+    model: str | None = None,
 ) -> dict:
     from google import genai
 
+    selected_model = (model or GEMINI_MODEL).strip() or GEMINI_MODEL
     mime_type = _guess_mime_type(filename)
     upload_bytes, upload_mime = _prepare_image_for_gemini(file_bytes, mime_type)
     allowed_cats = ", ".join(categories) if categories else "Fuel, Maintenance, Equipment, Insurance"
@@ -360,7 +366,7 @@ def _scan_with_gemini(
             "mime_type": upload_mime,
         }
         interaction = client.interactions.create(
-            model=GEMINI_MODEL,
+            model=selected_model,
             input=[
                 {"type": "text", "text": prompt},
                 media_block,
@@ -385,7 +391,7 @@ def _scan_with_gemini(
         ]
         try:
             response = client.models.generate_content(
-                model=GEMINI_MODEL,
+                model=selected_model,
                 contents=parts,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
@@ -395,7 +401,7 @@ def _scan_with_gemini(
             )
         except Exception:
             response = client.models.generate_content(
-                model=GEMINI_MODEL,
+                model=selected_model,
                 contents=parts,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
@@ -407,7 +413,7 @@ def _scan_with_gemini(
     raw = json.loads(output_text)
     if not isinstance(raw, dict):
         raise ValueError("Unexpected response format from Gemini.")
-    return _normalize_gemini_result(raw, categories)
+    return _normalize_gemini_result(raw, categories, model=selected_model)
 
 
 def is_service_unavailable_error(exc: Exception) -> bool:
@@ -438,6 +444,7 @@ def scan_receipt(
     api_key: str = "",
     engine: str = "auto",
     fallback_to_ocr: bool = True,
+    model: str | None = None,
 ) -> dict:
     """Scan a receipt image/PDF using Gemini Vision or local OCR.
 
@@ -462,7 +469,13 @@ def scan_receipt(
                 return res
             raise ValueError("Gemini AI is selected, but no Gemini API key is configured.")
         try:
-            return _scan_with_gemini(file_bytes, filename, categories, api_key.strip())
+            return _scan_with_gemini(
+                file_bytes,
+                filename,
+                categories,
+                api_key.strip(),
+                model=model,
+            )
         except Exception as exc:
             mime = _guess_mime_type(filename)
             if not fallback_to_ocr or mime == "application/pdf":

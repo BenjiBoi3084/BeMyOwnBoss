@@ -16,6 +16,8 @@ from src.config import (
     DAILY_HOURS_CSV,
     DATA_DIR,
     EXPENSES_CSV,
+    GEMINI_MODEL,
+    GEMINI_VISION_MODEL_IDS,
     IMPORTED_INCOME_CSV,
     INCOME_CSV,
     IRS_MILEAGE_RATE,
@@ -429,7 +431,7 @@ def set_gemini_api_key(api_key: str) -> None:
 
 
 def get_scanner_preferences() -> dict:
-    """Return active receipt scanner preferences (engine & OCR fallback)."""
+    """Return active receipt scanner preferences (engine, model & OCR fallback)."""
     settings = load_settings()
     api_key, key_source = get_gemini_api_key()
     has_key = bool(api_key)
@@ -445,9 +447,13 @@ def get_scanner_preferences() -> dict:
     fallback_raw = settings.get("fallback_to_ocr", True)
     fallback_to_ocr = bool(fallback_raw)
 
+    saved_model = str(settings.get("gemini_model", "")).strip()
+    gemini_model = saved_model if saved_model in GEMINI_VISION_MODEL_IDS else GEMINI_MODEL
+
     return {
         "engine": engine,
         "fallback_to_ocr": fallback_to_ocr,
+        "gemini_model": gemini_model,
         "has_api_key": has_key,
         "key_source": key_source,
     }
@@ -456,12 +462,15 @@ def get_scanner_preferences() -> dict:
 def save_scanner_preferences(
     engine: str | None = None,
     fallback_to_ocr: bool | None = None,
+    gemini_model: str | None = None,
 ) -> dict:
     updates = {}
     if engine in ("gemini", "local_ocr"):
         updates["scanner_engine"] = engine
     if fallback_to_ocr is not None:
         updates["fallback_to_ocr"] = bool(fallback_to_ocr)
+    if gemini_model and gemini_model in GEMINI_VISION_MODEL_IDS:
+        updates["gemini_model"] = gemini_model
     if updates:
         save_settings(updates)
     return get_scanner_preferences()

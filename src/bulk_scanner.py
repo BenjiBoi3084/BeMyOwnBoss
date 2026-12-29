@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -46,9 +47,11 @@ class BulkReceiptManager:
         return {
             "status": "idle",
             "engine": prefs["engine"],
+            "gemini_model": prefs["gemini_model"],
             "fallback_to_ocr": prefs["fallback_to_ocr"],
             "delay_seconds": 6,
             "message": "",
+            "known_hashes": [],
             "items": [],
         }
 
@@ -113,6 +116,82 @@ class BulkReceiptManager:
                     cats.append(c_str)
         return cats
 
+    @staticmethod
+    def _sha256_file(path: str) -> str:
+        h = hashlib.sha256()
+        try:
+            with open(path, "rb") as f:
+                for chunk in iter(lambda: f.read(65536), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+        except OSError:
+            return ""
+
+    @staticmethod
+    def _normalize_receipt_name_keys(filename: str) -> set[str]:
+        """Return normalized lookup keys for a receipt filename (handling timestamp prefix & HEIC->JPG)."""
+        base = os.path.basename(filename or "").strip()
+        if not base:
+            return set()
+        # Strip leading YYYYMMDD_HHMMSS_ prefix used by save_receipt_file
+        stripped = re.sub(r"^\d{8}_\d{6}_", "", base)
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", stripped).lower()
+        keys = {safe}
+        stem, ext = os.path.splitext(safe)
+        if ext in (".heic", ".heif", ".jpg", ".jpeg"):
+            keys.add(f"{stem}.jpg")
+            keys.add(f"{stem}.jpeg")
+        return keys
+
+    def _collect_known_signatures(self, state: dict) -> tuple[set[str], set[str]]:
+        """Collect SHA-256 hashes and normalized filenames of already-scanned/attached receipts."""
+        known_hashes: set[str] = {
+            str(h) for h in state.get("known_hashes", []) if isinstance(h, str) and h
+        }
+        known_names: set[str] = set()
+
+        # 1. Existing items in queue (ignore skipped so user can re-upload a skipped item if desired)
+        q_dir = self._queue_dir()
+        for it in state.get("items", []):
+            if it.get("status") == "skipped":
+                continue
+            if it.get("file_hash"):
+                known_hashes.add(str(it["file_hash"]))
+            elif it.get("queue_filename"):
+                q_path = os.path.join(q_dir, os.path.basename(it["queue_filename"]))
+                if os.path.isfile(q_path):
+                    h = self._sha256_file(q_path)
+                    if h:
+                        it["file_hash"] = h
+                        known_hashes.add(h)
+            known_names.update(self._normalize_receipt_name_keys(it.get("original_filename", "")))
+
+        # 2. Receipts already attached to logged expenses
+        expenses_df = dm.load_expenses()
+        if not expenses_df.empty and "receipt_filename" in expenses_df.columns:
+            for rname in expenses_df["receipt_filename"].dropna().astype(str):
+                rname = rname.strip()
+                if not rname:
+                    continue
+                known_names.update(self._normalize_receipt_name_keys(rname))
+                full_r = os.path.join(cfg.RECEIPTS_DIR, os.path.basename(rname))
+                if os.path.isfile(full_r):
+                    h = self._sha256_file(full_r)
+                    if h:
+                        known_hashes.add(h)
+
+        return known_hashes, known_names
+
+    def _record_known_hash(self, state: dict, file_hash: str) -> None:
+        if not file_hash:
+            return
+        hashes = state.setdefault("known_hashes", [])
+        if file_hash not in hashes:
+            hashes.append(file_hash)
+            # Keep list bounded so state file stays compact
+            if len(hashes) > 5000:
+                del hashes[: len(hashes) - 5000]
+
     def enqueue_files(
         self,
         file_storages: list,
@@ -120,17 +199,29 @@ class BulkReceiptManager:
         fallback_to_ocr: bool | None = None,
         delay_seconds: int = 6,
         auto_start: bool = True,
-    ) -> int:
-        """Save uploaded files into the local queue and optionally start background scanning."""
+        gemini_model: str | None = None,
+        skip_duplicates: bool = True,
+    ) -> tuple[int, int]:
+        """Save uploaded files into the local queue and optionally start background scanning.
+
+        Returns (added_count, skipped_duplicate_count).
+        """
         q_dir = self._queue_dir()
         added = 0
+        skipped_dups = 0
         with self._lock:
             state = self._load_state_locked()
             if engine in ("gemini", "local_ocr"):
                 state["engine"] = engine
+            if gemini_model and gemini_model in cfg.GEMINI_VISION_MODEL_IDS:
+                state["gemini_model"] = gemini_model
             if fallback_to_ocr is not None:
                 state["fallback_to_ocr"] = bool(fallback_to_ocr)
             state["delay_seconds"] = max(0, min(60, int(delay_seconds)))
+
+            known_hashes, known_names = (
+                self._collect_known_signatures(state) if skip_duplicates else (set(), set())
+            )
 
             for fs in file_storages:
                 if not fs or not getattr(fs, "filename", ""):
@@ -144,11 +235,27 @@ class BulkReceiptManager:
                 if not os.path.isfile(dest_path) or os.path.getsize(dest_path) == 0:
                     self._remove_queue_file(queue_filename)
                     continue
+
+                file_hash = self._sha256_file(dest_path)
+                name_keys = self._normalize_receipt_name_keys(orig_name)
+                if skip_duplicates and (
+                    (file_hash and file_hash in known_hashes)
+                    or bool(name_keys & known_names)
+                ):
+                    self._remove_queue_file(queue_filename)
+                    skipped_dups += 1
+                    continue
+
+                if file_hash:
+                    known_hashes.add(file_hash)
+                known_names.update(name_keys)
+
                 state["items"].append(
                     {
                         "id": item_id,
                         "original_filename": orig_name,
                         "queue_filename": queue_filename,
+                        "file_hash": file_hash,
                         "status": "queued",
                         "scanned": {},
                         "matched_expenses": [],
@@ -164,7 +271,61 @@ class BulkReceiptManager:
                 self._save_state_locked()
                 if auto_start:
                     self._start_worker_locked()
-        return added
+        return added, skipped_dups
+
+    def rescan_items(
+        self,
+        item_ids: list[str] | None = None,
+        only_ocr_or_failed: bool = False,
+        engine: str | None = None,
+        fallback_to_ocr: bool | None = None,
+        delay_seconds: int | None = None,
+        gemini_model: str | None = None,
+    ) -> tuple[int, dict]:
+        """Re-queue already uploaded Needs Review / Failed items for re-scanning without re-uploading."""
+        wanted_ids = {str(i).strip() for i in (item_ids or []) if str(i).strip()}
+        requeued = 0
+        with self._lock:
+            state = self._load_state_locked()
+            if engine in ("gemini", "local_ocr"):
+                state["engine"] = engine
+            if gemini_model and gemini_model in cfg.GEMINI_VISION_MODEL_IDS:
+                state["gemini_model"] = gemini_model
+            if fallback_to_ocr is not None:
+                state["fallback_to_ocr"] = bool(fallback_to_ocr)
+            if delay_seconds is not None:
+                state["delay_seconds"] = max(0, min(60, int(delay_seconds)))
+
+            q_dir = self._queue_dir()
+            for item in state["items"]:
+                if item.get("status") not in ("needs_review", "failed"):
+                    continue
+                if wanted_ids and item["id"] not in wanted_ids:
+                    continue
+                if only_ocr_or_failed:
+                    sc_eng = (item.get("scanned") or {}).get("engine", "")
+                    if item.get("status") != "failed" and sc_eng != "local_ocr":
+                        continue
+
+                q_name = item.get("queue_filename", "")
+                if not q_name or not os.path.isfile(os.path.join(q_dir, os.path.basename(q_name))):
+                    continue
+
+                item["status"] = "queued"
+                item["error"] = ""
+                item["matched_expenses"] = []
+                requeued += 1
+
+            if requeued > 0:
+                eng_label = (
+                    state.get("gemini_model") or "Gemini AI"
+                    if state.get("engine") == "gemini"
+                    else "Local OCR"
+                )
+                state["message"] = f"Re-scanning {requeued} receipt(s) with {eng_label}..."
+                self._save_state_locked()
+                self._start_worker_locked()
+        return requeued, self.get_status()
 
     def _start_worker_locked(self) -> None:
         if self._worker is not None and self._worker.is_alive():
@@ -196,11 +357,14 @@ class BulkReceiptManager:
         engine: str | None = None,
         fallback_to_ocr: bool | None = None,
         delay_seconds: int | None = None,
+        gemini_model: str | None = None,
     ) -> dict:
         with self._lock:
             state = self._load_state_locked()
             if engine in ("gemini", "local_ocr"):
                 state["engine"] = engine
+            if gemini_model and gemini_model in cfg.GEMINI_VISION_MODEL_IDS:
+                state["gemini_model"] = gemini_model
             if fallback_to_ocr is not None:
                 state["fallback_to_ocr"] = bool(fallback_to_ocr)
             if delay_seconds is not None:
@@ -292,6 +456,7 @@ class BulkReceiptManager:
         engine: str,
         fallback_to_ocr: bool,
         api_key: str,
+        gemini_model: str | None = None,
     ) -> tuple[dict | None, str | None]:
         """Run scan with rate-limit retry/pause logic.
 
@@ -321,6 +486,7 @@ class BulkReceiptManager:
                     api_key=api_key,
                     engine="gemini",
                     fallback_to_ocr=False,
+                    model=gemini_model,
                 )
                 return res, None
             except Exception as exc:
@@ -392,6 +558,7 @@ class BulkReceiptManager:
                     return
 
                 engine = state.get("engine", "local_ocr")
+                gemini_model = state.get("gemini_model") or dm.get_scanner_preferences()["gemini_model"]
                 fallback_to_ocr = bool(state.get("fallback_to_ocr", True))
                 delay_seconds = int(state.get("delay_seconds", 6))
                 total_items = len(state["items"])
@@ -444,6 +611,7 @@ class BulkReceiptManager:
                     engine=engine,
                     fallback_to_ocr=fallback_to_ocr,
                     api_key=api_key,
+                    gemini_model=gemini_model,
                 )
 
                 if pause_reason is not None:
@@ -488,6 +656,7 @@ class BulkReceiptManager:
                         "description": result.get("description", ""),
                         "category": result.get("category", ""),
                         "engine": result.get("engine", engine),
+                        "model": result.get("model", ""),
                         "warning": result.get("warning", ""),
                     }
                     target["error"] = ""
@@ -496,6 +665,7 @@ class BulkReceiptManager:
                         saved_name = dm.save_receipt_from_path(full_path, orig_name)
                         linked = dm.attach_receipt_to_expense(exact_match["id"], saved_name)
                         if linked is not None:
+                            self._record_known_hash(state, target.get("file_hash", ""))
                             self._remove_queue_file(queue_filename)
                             target["status"] = "auto_linked"
                             target["linked_expense"] = linked
@@ -569,6 +739,7 @@ class BulkReceiptManager:
                     if linked is None:
                         errors.append(f"{orig_name}: target expense no longer exists.")
                         continue
+                    self._record_known_hash(state, item.get("file_hash", ""))
                     self._remove_queue_file(q_name)
                     item["status"] = "approved"
                     item["linked_expense"] = linked
@@ -599,6 +770,7 @@ class BulkReceiptManager:
                         date_str=date_str,
                         receipt_filename=saved_name,
                     )
+                    self._record_known_hash(state, item.get("file_hash", ""))
                     self._remove_queue_file(q_name)
                     item["status"] = "approved"
                     item["error"] = ""
@@ -648,6 +820,7 @@ class BulkReceiptManager:
             return {
                 "status": state.get("status", "idle"),
                 "engine": state.get("engine", "local_ocr"),
+                "gemini_model": state.get("gemini_model") or dm.get_scanner_preferences()["gemini_model"],
                 "fallback_to_ocr": bool(state.get("fallback_to_ocr", True)),
                 "delay_seconds": int(state.get("delay_seconds", 6)),
                 "message": state.get("message", ""),

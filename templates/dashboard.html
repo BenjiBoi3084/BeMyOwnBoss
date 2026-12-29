@@ -868,9 +868,16 @@
         }
 
         /* Bulk Receipt Import & Review Queue */
+        .bulk-upload-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 12px;
+            align-items: end;
+            margin-bottom: 12px;
+        }
         .bulk-controls-grid {
             display: grid;
-            grid-template-columns: 1.6fr 1fr 1fr auto;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr);
             gap: 12px;
             align-items: end;
             margin-bottom: 12px;
@@ -976,6 +983,7 @@
 
         @media (max-width: 900px) {
             .split-form-table,
+            .bulk-upload-row,
             .bulk-controls-grid {
                 grid-template-columns: 1fr;
             }
@@ -1073,9 +1081,17 @@
                     <input type="hidden" name="action" value="save">
                     <div class="form-group" style="margin-bottom: 12px;">
                         <label for="scanner-engine-select">Default Scanner Engine</label>
-                        <select id="scanner-engine-select" name="scanner_engine">
+                        <select id="scanner-engine-select" name="scanner_engine" onchange="toggleModalModelVisibility()">
                             <option value="gemini" {{ 'selected' if scanner_engine == 'gemini' else '' }}>Gemini AI (API Key)</option>
                             <option value="local_ocr" {{ 'selected' if scanner_engine == 'local_ocr' else '' }}>Local OCR (Free / Offline)</option>
+                        </select>
+                    </div>
+                    <div class="form-group" id="modal-model-wrap" style="margin-bottom: 12px;">
+                        <label for="scanner-model-select">Gemini Vision Model</label>
+                        <select id="scanner-model-select" name="gemini_model">
+                            {% for model_id, model_label in gemini_models %}
+                                <option value="{{ model_id }}" {{ 'selected' if gemini_model == model_id else '' }}>{{ model_label }}</option>
+                            {% endfor %}
                         </select>
                     </div>
                     <label class="checkbox-row" style="margin-bottom: 14px;">
@@ -1670,8 +1686,8 @@
                                     <button type="button" id="btn-scan-receipt" class="btn-scan" onclick="scanReceiptImage()">
                                         &#128247; Scan Receipt to Autofill
                                     </button>
-                                    <span class="hours-tag" title="Click the menu (☰) → Receipt Scanner to switch engine or OCR fallback">
-                                        {{ 'Gemini AI' if scanner_engine == 'gemini' else 'Local OCR' }}
+                                    <span class="hours-tag" title="Click the menu (☰) → Receipt Scanner to switch engine, Gemini model, or OCR fallback">
+                                        {{ gemini_model_short if scanner_engine == 'gemini' else 'Local OCR' }}
                                     </span>
                                 </div>
                                 <div id="scan-status" class="scan-status hidden"></div>
@@ -1775,11 +1791,14 @@
 
                 <form id="bulk-upload-form" action="{{ url_for('handle_bulk_receipts_upload') }}" method="POST" enctype="multipart/form-data" onsubmit="uploadBulkReceipts(event)">
                     <input type="hidden" name="active_tab" value="expenses">
-                    <div class="bulk-controls-grid">
+                    <div class="bulk-upload-row">
                         <div class="form-group">
-                            <label for="bulk-files-input">Select Receipts (Images &amp; PDFs)</label>
+                            <label for="bulk-files-input">Select Receipts (Images, iPhone .HEIC &amp; PDFs)</label>
                             <input id="bulk-files-input" type="file" name="receipts" accept="image/*,.heic,.heif,.pdf" multiple required>
                         </div>
+                        <button type="submit" id="btn-bulk-start" class="btn btn-secondary">Start Bulk Scan</button>
+                    </div>
+                    <div class="bulk-controls-grid">
                         <div class="form-group">
                             <label for="bulk-engine-select">Scanner Engine</label>
                             <select id="bulk-engine-select" name="engine" onchange="toggleBulkPacingVisibility()">
@@ -1791,6 +1810,14 @@
                                 </option>
                             </select>
                         </div>
+                        <div class="form-group" id="bulk-model-wrap">
+                            <label for="bulk-model-select">Gemini Vision Model</label>
+                            <select id="bulk-model-select" name="gemini_model">
+                                {% for model_id, model_label in gemini_models %}
+                                    <option value="{{ model_id }}" {{ 'selected' if gemini_model == model_id else '' }}>{{ model_label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
                         <div class="form-group" id="bulk-pacing-wrap">
                             <label for="bulk-delay-select">Gemini Pacing (Free-Tier Safe)</label>
                             <select id="bulk-delay-select" name="delay_seconds">
@@ -1799,11 +1826,14 @@
                                 <option value="12" {{ 'selected' if bulk_status.delay_seconds == 12 else '' }}>Gentle Overnight (12s)</option>
                             </select>
                         </div>
-                        <button type="submit" id="btn-bulk-start" class="btn btn-secondary">Start Bulk Scan</button>
                     </div>
-                    <label class="checkbox-row" style="margin-bottom: 4px;">
+                    <label class="checkbox-row" style="margin-bottom: 6px;">
                         <input id="bulk-fallback-check" type="checkbox" name="fallback_to_ocr" {{ 'checked' if fallback_to_ocr else '' }}>
-                        Fallback to Local OCR if Gemini API fails or hits daily quota (uncheck to pause cleanly on quota limit so you can resume with Gemini later)
+                        Fallback to Local OCR if Gemini API fails or hits daily quota (uncheck to pause cleanly on quota limit so you can switch models or resume later)
+                    </label>
+                    <label class="checkbox-row" style="margin-bottom: 4px;">
+                        <input id="bulk-skip-dups-check" type="checkbox" name="skip_duplicates" checked>
+                        Skip already-scanned or already-matched receipts (saves API tokens when re-selecting a folder)
                     </label>
                     <div id="bulk-upload-warning" class="scan-status warn hidden"></div>
                 </form>
@@ -1833,6 +1863,8 @@
                     <div class="review-header">
                         <h3 id="bulk-review-heading">Needs Review</h3>
                         <div class="bulk-actions-row">
+                            <button type="button" id="btn-rescan-ocr" class="btn-clear hidden" onclick="rescanBulkItems(true)" title="Re-scan all Local OCR or failed receipts below using your selected Gemini model without re-selecting files">Re-scan OCR with Gemini</button>
+                            <button type="button" id="btn-rescan-selected" class="btn-clear" onclick="rescanBulkItems(false)" title="Re-scan checked receipts using the Scanner Engine and Gemini Vision Model selected above">Re-scan Selected</button>
                             <button type="button" id="btn-approve-selected" class="btn btn-secondary" onclick="approveBulkItems(false)">Approve Selected</button>
                             <button type="button" id="btn-approve-all" class="btn btn-pill-income" onclick="approveBulkItems(true)">Approve All Ready</button>
                         </div>
@@ -1873,6 +1905,7 @@
         const irsMileageRates = {{ irs_mileage_rates_json | safe }};
         const EXPENSE_CATEGORIES_LIST = {{ expense_categories | tojson }};
         const TODAY_ISO = {{ today | tojson }};
+        const GEMINI_CONFIGURED = {{ 'true' if gemini_configured else 'false' }};
         let currentBulkStatus = {{ bulk_status_json | safe }};
         let lastReviewSignature = "";
         let bulkPollTimer = null;
@@ -2449,7 +2482,9 @@
                 const matches = data.matched_expenses || [];
                 renderScanMatches(matches);
 
-                const engineLabel = data.engine === "gemini" ? "Gemini AI" : "Local OCR";
+                const engineLabel = data.engine === "gemini"
+                    ? (data.model ? `Gemini AI (${data.model})` : "Gemini AI")
+                    : "Local OCR";
                 if (filled.length === 0) {
                     statusEl.textContent = `Scanned with ${engineLabel}, but couldn't confidently detect fields — please enter them manually.`;
                     statusEl.className = "scan-status warn";
@@ -2488,10 +2523,19 @@
             }
         });
 
+        function toggleModalModelVisibility() {
+            const eng = document.getElementById("scanner-engine-select")?.value || "local_ocr";
+            const wrap = document.getElementById("modal-model-wrap");
+            if (wrap) wrap.style.opacity = eng === "gemini" ? "1" : "0.45";
+        }
+
         function toggleBulkPacingVisibility() {
             const eng = document.getElementById("bulk-engine-select")?.value || "local_ocr";
+            const isGemini = eng === "gemini";
             const wrap = document.getElementById("bulk-pacing-wrap");
-            if (wrap) wrap.style.opacity = eng === "gemini" ? "1" : "0.45";
+            const modelWrap = document.getElementById("bulk-model-wrap");
+            if (wrap) wrap.style.opacity = isGemini ? "1" : "0.45";
+            if (modelWrap) modelWrap.style.opacity = isGemini ? "1" : "0.45";
         }
 
         async function uploadBulkReceipts(event) {
@@ -2508,12 +2552,14 @@
 
             const files = Array.from(fileInput.files);
             const engine = document.getElementById("bulk-engine-select")?.value || "local_ocr";
+            const geminiModel = document.getElementById("bulk-model-select")?.value || "";
             const fallback = document.getElementById("bulk-fallback-check")?.checked ? "on" : "off";
+            const skipDups = document.getElementById("bulk-skip-dups-check")?.checked ? "on" : "off";
             const delay = document.getElementById("bulk-delay-select")?.value || "6";
 
             if (warnEl) {
                 warnEl.textContent = "";
-                warnEl.classList.add("hidden");
+                warnEl.className = "scan-status warn hidden";
             }
             if (startBtn) {
                 startBtn.disabled = true;
@@ -2522,6 +2568,7 @@
             if (box) box.classList.remove("hidden");
 
             let uploadedCount = 0;
+            let skippedDupCount = 0;
             const unreadable = [];
 
             try {
@@ -2544,7 +2591,9 @@
                     const fd = new FormData();
                     fd.append("receipts", fileBlob, file.name);
                     fd.append("engine", engine);
+                    fd.append("gemini_model", geminiModel);
                     fd.append("fallback_to_ocr", fallback);
+                    fd.append("skip_duplicates", skipDups);
                     fd.append("delay_seconds", delay);
                     fd.append("auto_start", "0");
 
@@ -2559,17 +2608,27 @@
                         continue;
                     }
                     uploadedCount += data.added || 0;
+                    skippedDupCount += data.skipped_duplicates || 0;
                 }
 
-                if (unreadable.length > 0 && warnEl) {
-                    warnEl.textContent = `Skipped ${unreadable.length} unreadable file(s) (make sure they are downloaded locally from iCloud / not folders): ${unreadable.slice(0, 6).join(", ")}${unreadable.length > 6 ? "..." : ""}`;
-                    warnEl.classList.remove("hidden");
+                const noticeParts = [];
+                if (skippedDupCount > 0) {
+                    noticeParts.push(`Skipped ${skippedDupCount} already-scanned or matched receipt${skippedDupCount === 1 ? "" : "s"} (0 API tokens used).`);
+                }
+                if (unreadable.length > 0) {
+                    noticeParts.push(`Skipped ${unreadable.length} unreadable file(s) (make sure they are downloaded locally from iCloud / not folders): ${unreadable.slice(0, 6).join(", ")}${unreadable.length > 6 ? "..." : ""}`);
+                }
+                if (noticeParts.length > 0 && warnEl) {
+                    warnEl.textContent = noticeParts.join(" ");
+                    warnEl.className = unreadable.length > 0 ? "scan-status warn" : "scan-status ok";
                 }
 
                 fileInput.value = "";
 
                 if (uploadedCount > 0) {
                     await bulkResume();
+                } else if (skippedDupCount > 0) {
+                    await pollBulkStatus();
                 } else if (msgEl) {
                     msgEl.textContent = "No readable receipt files could be uploaded.";
                 }
@@ -2610,7 +2669,21 @@
             if (!wrap || !tbody) return;
 
             const reviewItems = items.filter((it) => it.status === "needs_review" || it.status === "failed");
-            const sig = reviewItems.map((it) => `${it.id}:${it.status}:${(it.matched_expenses || []).map((m) => m.id).join(",")}`).join("|");
+            const ocrCount = reviewItems.filter((it) => it.status === "failed" || (it.scanned && it.scanned.engine === "local_ocr")).length;
+            const btnRescanOcr = document.getElementById("btn-rescan-ocr");
+            if (btnRescanOcr) {
+                if (GEMINI_CONFIGURED && ocrCount > 0) {
+                    btnRescanOcr.textContent = `Re-scan OCR with Gemini (${ocrCount})`;
+                    btnRescanOcr.classList.remove("hidden");
+                } else {
+                    btnRescanOcr.classList.add("hidden");
+                }
+            }
+
+            const sig = reviewItems.map((it) => {
+                const sc = it.scanned || {};
+                return `${it.id}:${it.status}:${sc.engine || ""}:${sc.model || ""}:${sc.date || ""}:${sc.amount || ""}:${(it.matched_expenses || []).map((m) => m.id).join(",")}`;
+            }).join("|");
 
             if (reviewItems.length === 0) {
                 wrap.classList.add("hidden");
@@ -2769,16 +2842,65 @@
 
         async function bulkResume() {
             const engine = document.getElementById("bulk-engine-select")?.value;
+            const gemini_model = document.getElementById("bulk-model-select")?.value;
             const fallback = document.getElementById("bulk-fallback-check")?.checked;
             const delay = document.getElementById("bulk-delay-select")?.value;
             const resp = await fetch("/bulk-receipts/resume", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ engine, fallback_to_ocr: fallback, delay_seconds: delay })
+                body: JSON.stringify({ engine, gemini_model, fallback_to_ocr: fallback, delay_seconds: delay })
             });
             if (resp.ok) {
                 renderBulkStatus(await resp.json());
             }
+        }
+
+        async function rescanBulkItems(onlyOcr) {
+            const selectedEngine = document.getElementById("bulk-engine-select")?.value || "local_ocr";
+            const engine = onlyOcr ? "gemini" : selectedEngine;
+            const gemini_model = document.getElementById("bulk-model-select")?.value || "";
+            const fallback = document.getElementById("bulk-fallback-check")?.checked;
+            const delay = document.getElementById("bulk-delay-select")?.value;
+
+            let itemIds = [];
+            if (!onlyOcr) {
+                const rows = Array.from(document.querySelectorAll(".bulk-review-row"));
+                itemIds = rows
+                    .filter((row) => row.querySelector(".bulk-row-check")?.checked)
+                    .map((row) => row.dataset.itemId);
+                if (itemIds.length === 0) {
+                    alert("Check at least one receipt below to re-scan.");
+                    return;
+                }
+            }
+
+            if (onlyOcr) {
+                const engSel = document.getElementById("bulk-engine-select");
+                if (engSel && GEMINI_CONFIGURED) {
+                    engSel.value = "gemini";
+                    toggleBulkPacingVisibility();
+                }
+            }
+
+            const resp = await fetch("/bulk-receipts/rescan", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    item_ids: itemIds,
+                    only_ocr_or_failed: Boolean(onlyOcr),
+                    engine,
+                    gemini_model,
+                    fallback_to_ocr: fallback,
+                    delay_seconds: delay
+                })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.ok) {
+                alert(data.error || "Could not start re-scan.");
+                return;
+            }
+            lastReviewSignature = "";
+            renderBulkStatus(data.status);
         }
 
         async function skipBulkItem(itemId) {
@@ -2862,6 +2984,7 @@
             const sel = document.getElementById("theme-select");
             if (sel) sel.value = saved;
             document.documentElement.dataset.theme = saved;
+            toggleModalModelVisibility();
             toggleBulkPacingVisibility();
             renderBulkStatus(currentBulkStatus);
             renderCharts();
