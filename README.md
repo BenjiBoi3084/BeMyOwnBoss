@@ -49,20 +49,36 @@ This dashboard runs on Python (free from python.org).
 
 ## How to Use the Dashboard
 
-- **Import Spark Earnings:** Export your `.xlsx` earnings report from the Spark Driver portal, choose it in the top-right bar, and click **Import Spark .xlsx**. Uploading overlapping dates is safe — duplicates are skipped automatically.
-- **Log Expenses & Receipts:** Enter fuel, maintenance, equipment, insurance (or create your own category), and optionally attach a photo or PDF of your receipt.
-- **Log Manual Income:** Add cash tips or other earnings anytime.
-- **Log Weekly Mileage (Sundays):** Enter your end-of-week odometer reading (Start Odometer auto-fills after your first week!) or toggle to **Weekly Miles**, choose your commute percentage in 5% increments (defaults to 15%), and save. Estimated IRS standard mileage deductions are tracked separately from Net Profit so you can compare standard mileage vs. actual vehicle expenses at tax time.
+- **Navigation Tabs (`Overview`, `Income`, `Mileage`, `Expenses`):** Switch between a clean high-level **Overview** (summary KPIs + charts) and dedicated workspaces for managing **Income**, **Mileage**, and **Expenses**.
+- **Color Themes:** Use the **Theme** picker in the top right to switch between 6 built-in themes (*Midnight Slate*, *Emerald Forest*, *Sunset Amber*, *Royal Violet*, *Clean Light*, and *Ocean Breeze*) — your choice is saved automatically.
+- **Import Spark Earnings:** Open the **Income** tab, choose an `.xlsx` earnings report exported from the Spark Driver portal, and click **Import Spark .xlsx**. Uploading overlapping dates is safe — duplicates are skipped automatically.
+- **Log Manual Income:** Add cash tips or other earnings anytime on the **Income** tab.
+- **Log Weekly Mileage (Sundays):** Open the **Mileage** tab, enter your end-of-week odometer reading (Start Odometer auto-fills after your first week!) or toggle to **Weekly Miles**, choose your commute percentage in 5% increments (defaults to 15%), and save. Estimated IRS standard mileage deductions are tracked separately from Net Profit so you can compare standard mileage vs. actual vehicle expenses at tax time.
+- **Log Expenses & Receipts:** Open the **Expenses** tab to log fuel, maintenance, equipment, insurance (or create your own category), and optionally attach a photo or PDF of your receipt.
 - **Export for Taxes (`.xlsx`):** Click **Export for Taxes (.xlsx)** to download a formatted Excel workbook with `All Expenses`, `Tax Summary`, and `Weekly Mileage` tabs.
-- **Backup & New Year Reset:** Click the `☰` menu in the top right to download a full `.zip` backup of all data and receipts, or clear data for a new tax year (an automatic safety backup is saved in `backups/` first).
+- **Backup, Restore & New Year Reset:** Click the `☰` menu in the top right to download a full `.zip` backup, **restore** a previous `.zip` backup (your current data is automatically backed up first), or clear data for a new tax year.
+
+---
+
+## How to Update Without Losing Your Data
+
+All of your saved numbers and receipts live inside `data/`, `receipts/`, and `backups/` — and **none of those folders are included in GitHub downloads**, so updating is quick and safe:
+
+1. *(Recommended safety habit)* Open the dashboard, click **`☰` → Backup All Data (.zip)**, then close the dashboard window.
+2. Download the latest ZIP from GitHub (**Releases → Source code (zip)** or **`<> Code` → Download ZIP**) and unzip it.
+3. Open the newly unzipped folder, select everything inside (`Ctrl+A` on Windows / `Cmd+A` on Mac), copy it, and paste it into your existing `BeMyOwnBoss` folder — choosing **Replace** when asked. Your `data/`, `receipts/`, and `backups/` folders stay untouched.
+4. Start the dashboard as usual (`launch_dashboard.bat` or `launch_dashboard.sh`).
+
+> **Moving to a new computer or fresh folder?** Just download and start the new copy, click **`☰` → Restore Backup (.zip)**, and pick your backup `.zip` file!
 
 ---
 
 ## Features Overview
+- **Tabbed Dashboard & Themes**: Clean **Overview** summary plus dedicated **Income**, **Mileage**, and **Expenses** tabs, with 6 dark and light color schemes.
 - **Spark Earnings Import**: Automatic header detection, category normalization (`Delivery`, `Tips`, `Incentives`, `Other`), and SHA-1 deduplication across uploads.
 - **Expenses & Receipts**: Track business expenses with optional custom categories and local receipt storage.
 - **Weekly Mileage Tracking**: Odometer or direct whole-mile entry, selectable commute percentage (`0%`–`100%` in `5%` increments), stacked Business vs. Commute trend chart, and date-aware IRS standard business mileage rates.
-- **Tax Export & Backups**: Multi-sheet Excel export and `.zip` backups.
+- **Tax Export, Backup & Restore**: Multi-sheet Excel export, `.zip` backups, and one-click `.zip` restore with automatic pre-restore safety backups.
 
 ## Optional Configuration (Advanced)
 Settings live in `src/config.py` and support optional environment variables:

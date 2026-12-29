@@ -4,9 +4,18 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Be My Own Boss — Dashboard</title>
+    <script>
+        (function () {
+            try {
+                const saved = localStorage.getItem("bmob_theme");
+                if (saved) document.documentElement.dataset.theme = saved;
+            } catch (_) {}
+        })();
+    </script>
     <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
     <style>
-        :root {
+        :root,
+        [data-theme="midnight"] {
             --bg: #0f172a;
             --surface: #1e293b;
             --surface-alt: #263349;
@@ -15,11 +24,107 @@
             --muted: #94a3b8;
             --accent: #38bdf8;
             --green: #34d399;
+            --teal: #2dd4bf;
             --red: #f87171;
             --amber: #fbbf24;
             --purple: #a78bfa;
+            --btn-ink: #0f172a;
+            --shadow: rgba(0, 0, 0, 0.25);
+            --flash-success-text: #a7f3d0;
+            --flash-error-text: #fecaca;
             --radius: 14px;
         }
+        [data-theme="emerald"] {
+            --bg: #071510;
+            --surface: #0f241c;
+            --surface-alt: #163328;
+            --border: #23493a;
+            --text: #ecfdf5;
+            --muted: #86b8a5;
+            --accent: #34d399;
+            --green: #4ade80;
+            --teal: #2dd4bf;
+            --red: #fb7185;
+            --amber: #fbbf24;
+            --purple: #6ee7b7;
+            --btn-ink: #052e16;
+            --shadow: rgba(0, 0, 0, 0.35);
+            --flash-success-text: #bbf7d0;
+            --flash-error-text: #fecdd3;
+        }
+        [data-theme="sunset"] {
+            --bg: #171210;
+            --surface: #251d1a;
+            --surface-alt: #322723;
+            --border: #463630;
+            --text: #fef3eb;
+            --muted: #c0a396;
+            --accent: #fb923c;
+            --green: #4ade80;
+            --teal: #f59e0b;
+            --red: #fb7185;
+            --amber: #fbbf24;
+            --purple: #f472b6;
+            --btn-ink: #1c120c;
+            --shadow: rgba(0, 0, 0, 0.35);
+            --flash-success-text: #bbf7d0;
+            --flash-error-text: #fecdd3;
+        }
+        [data-theme="violet"] {
+            --bg: #110d1f;
+            --surface: #1c1633;
+            --surface-alt: #271f47;
+            --border: #3a2f63;
+            --text: #f5f3ff;
+            --muted: #a99ec9;
+            --accent: #c084fc;
+            --green: #34d399;
+            --teal: #22d3ee;
+            --red: #fb7185;
+            --amber: #fbbf24;
+            --purple: #a78bfa;
+            --btn-ink: #110d1f;
+            --shadow: rgba(0, 0, 0, 0.35);
+            --flash-success-text: #a7f3d0;
+            --flash-error-text: #fecdd3;
+        }
+        [data-theme="light"] {
+            --bg: #f1f5f9;
+            --surface: #ffffff;
+            --surface-alt: #f8fafc;
+            --border: #cbd5e1;
+            --text: #0f172a;
+            --muted: #475569;
+            --accent: #0284c7;
+            --green: #059669;
+            --teal: #0d9488;
+            --red: #dc2626;
+            --amber: #d97706;
+            --purple: #7c3aed;
+            --btn-ink: #ffffff;
+            --shadow: rgba(15, 23, 42, 0.08);
+            --flash-success-text: #065f46;
+            --flash-error-text: #991b1b;
+        }
+        [data-theme="ocean"] {
+            --bg: #e0f2fe;
+            --surface: #ffffff;
+            --surface-alt: #f0f9ff;
+            --border: #bae6fd;
+            --text: #0c4a6e;
+            --muted: #3b7197;
+            --accent: #0369a1;
+            --green: #059669;
+            --teal: #0891b2;
+            --red: #dc2626;
+            --amber: #d97706;
+            --purple: #6366f1;
+            --btn-ink: #ffffff;
+            --shadow: rgba(3, 105, 161, 0.10);
+            --flash-success-text: #065f46;
+            --flash-error-text: #991b1b;
+        }
+
         * { box-sizing: border-box; }
         body {
             margin: 0;
@@ -27,11 +132,12 @@
             background: var(--bg);
             color: var(--text);
             line-height: 1.5;
+            transition: background-color 0.2s ease, color 0.2s ease;
         }
         .container {
             max-width: 1200px;
             margin: 0 auto;
-            padding: 28px 20px 60px;
+            padding: 24px 20px 60px;
         }
         header {
             display: flex;
@@ -39,7 +145,7 @@
             justify-content: space-between;
             align-items: center;
             gap: 16px;
-            margin-bottom: 24px;
+            margin-bottom: 18px;
         }
         h1 {
             margin: 0;
@@ -51,20 +157,94 @@
             font-size: 0.9rem;
             margin-top: 4px;
         }
-        .upload-bar {
+        .header-actions {
             display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .theme-picker {
+            display: inline-flex;
             align-items: center;
             gap: 8px;
             background: var(--surface);
             border: 1px solid var(--border);
-            padding: 8px 12px;
             border-radius: 10px;
+            padding: 4px 10px;
+            height: 42px;
         }
-        .upload-bar input[type="file"] {
-            font-size: 0.82rem;
+        .theme-picker label {
+            font-size: 0.8rem;
             color: var(--muted);
-            max-width: 210px;
+            margin: 0;
+            white-space: nowrap;
         }
+        .theme-picker select {
+            background: transparent;
+            border: none;
+            color: var(--text);
+            font-size: 0.85rem;
+            font-weight: 600;
+            padding: 4px 2px;
+            cursor: pointer;
+            outline: none;
+        }
+        .theme-picker select option {
+            background: var(--surface);
+            color: var(--text);
+        }
+
+        /* Top Navigation Tabs */
+        .nav-tabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 6px;
+            margin-bottom: 22px;
+            box-shadow: 0 6px 18px var(--shadow);
+        }
+        .nav-tab {
+            flex: 1 1 120px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            background: transparent;
+            border: none;
+            border-radius: 8px;
+            padding: 10px 16px;
+            color: var(--muted);
+            font-size: 0.92rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+        .nav-tab:hover {
+            background: var(--surface-alt);
+            color: var(--text);
+        }
+        .nav-tab.active {
+            background: var(--accent);
+            color: var(--btn-ink);
+        }
+        .tab-count {
+            font-size: 0.74rem;
+            font-weight: 700;
+            padding: 1px 7px;
+            border-radius: 999px;
+            background: rgba(128, 128, 128, 0.18);
+            color: inherit;
+        }
+        .tab-panel {
+            display: none;
+        }
+        .tab-panel.active {
+            display: block;
+        }
+
         .flash-list {
             margin-bottom: 18px;
             display: flex;
@@ -77,25 +257,25 @@
             font-size: 0.92rem;
             font-weight: 500;
         }
-        .flash.success { background: rgba(52, 211, 153, 0.15); border: 1px solid var(--green); color: #a7f3d0; }
-        .flash.error { background: rgba(248, 113, 113, 0.15); border: 1px solid var(--red); color: #fecaca; }
+        .flash.success { background: rgba(52, 211, 153, 0.15); border: 1px solid var(--green); color: var(--flash-success-text); }
+        .flash.error { background: rgba(248, 113, 113, 0.15); border: 1px solid var(--red); color: var(--flash-error-text); }
 
         .kpi-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
             gap: 16px;
-            margin-bottom: 24px;
+            margin-bottom: 22px;
         }
         .card {
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: var(--radius);
             padding: 20px;
-            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+            box-shadow: 0 10px 25px var(--shadow);
             min-width: 0;
         }
         .full-card {
-            margin-bottom: 24px;
+            margin-bottom: 22px;
         }
         .card-header {
             display: flex;
@@ -109,13 +289,13 @@
             margin: 0;
         }
         .kpi-label {
-            font-size: 0.82rem;
+            font-size: 0.8rem;
             text-transform: uppercase;
             letter-spacing: 0.06em;
             color: var(--muted);
         }
         .kpi-value {
-            font-size: 1.85rem;
+            font-size: 1.8rem;
             font-weight: 700;
             margin: 6px 0 4px;
         }
@@ -128,17 +308,33 @@
         .accent { color: var(--accent); }
         .mileage-accent { color: var(--purple); }
 
+        .quick-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 22px;
+            padding: 14px 18px;
+        }
+        .quick-actions-group {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
         .two-col {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
             gap: 20px;
-            margin-bottom: 24px;
+            margin-bottom: 22px;
         }
-        .three-col {
+        .split-form-table {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            grid-template-columns: minmax(310px, 380px) minmax(0, 1fr);
             gap: 20px;
-            margin-bottom: 24px;
+            align-items: start;
+            margin-bottom: 22px;
         }
         .card h2 {
             margin: 0 0 16px;
@@ -192,14 +388,18 @@
             display: inline-flex;
             align-items: center;
             justify-content: center;
+            gap: 6px;
             transition: opacity 0.15s ease;
         }
         .btn:hover { opacity: 0.9; }
-        .btn-expense { background: var(--red); color: #0f172a; width: 100%; margin-top: 6px; }
-        .btn-income { background: var(--green); color: #0f172a; width: 100%; margin-top: 6px; }
-        .btn-mileage { background: var(--purple); color: #0f172a; width: 100%; margin-top: 6px; }
-        .btn-secondary { background: var(--accent); color: #0f172a; padding: 7px 12px; font-size: 0.82rem; }
-        .btn-export { background: var(--amber); color: #0f172a; padding: 7px 12px; font-size: 0.82rem; }
+        .btn-expense { background: var(--red); color: var(--btn-ink); width: 100%; margin-top: 8px; }
+        .btn-income { background: var(--green); color: var(--btn-ink); width: 100%; margin-top: 8px; }
+        .btn-mileage { background: var(--purple); color: var(--btn-ink); width: 100%; margin-top: 8px; }
+        .btn-secondary { background: var(--accent); color: var(--btn-ink); padding: 8px 14px; font-size: 0.85rem; }
+        .btn-export { background: var(--amber); color: var(--btn-ink); padding: 8px 14px; font-size: 0.84rem; }
+        .btn-pill-expense { background: var(--red); color: var(--btn-ink); padding: 8px 14px; font-size: 0.84rem; }
+        .btn-pill-income { background: var(--green); color: var(--btn-ink); padding: 8px 14px; font-size: 0.84rem; }
+        .btn-pill-mileage { background: var(--purple); color: var(--btn-ink); padding: 8px 14px; font-size: 0.84rem; }
         .btn-clear {
             background: transparent;
             color: var(--muted);
@@ -230,6 +430,11 @@
         }
         .filter-bar-4 {
             grid-template-columns: 1.5fr 1fr 1fr auto;
+        }
+        .filter-bar input, .filter-bar select {
+            padding: 7px 9px;
+            font-size: 0.82rem;
+            width: 100%;
         }
         .mileage-preview {
             background: var(--bg);
@@ -265,16 +470,7 @@
         }
         .mode-btn.active {
             background: var(--purple);
-            color: #0f172a;
-        }
-        .chart-box-tall {
-            width: 100%;
-            height: 360px;
-        }
-        .filter-bar input, .filter-bar select {
-            padding: 7px 9px;
-            font-size: 0.82rem;
-            width: 100%;
+            color: var(--btn-ink);
         }
         .filter-meta {
             font-size: 0.82rem;
@@ -286,13 +482,18 @@
             gap: 8px;
         }
         .table-scroll {
-            max-height: 420px;
+            max-height: 460px;
             overflow-y: auto;
+            overflow-x: auto;
             border-top: 1px solid var(--border);
         }
         .chart-box {
             width: 100%;
             height: 320px;
+        }
+        .chart-box-tall {
+            width: 100%;
+            height: 360px;
         }
         table {
             width: 100%;
@@ -321,13 +522,14 @@
             font-size: 0.78rem;
             background: var(--surface-alt);
             color: var(--accent);
+            font-weight: 600;
         }
         .badge-green {
-            background: rgba(52, 211, 153, 0.14);
+            background: rgba(52, 211, 153, 0.16);
             color: var(--green);
         }
         .badge-purple {
-            background: rgba(167, 139, 250, 0.16);
+            background: rgba(167, 139, 250, 0.18);
             color: var(--purple);
         }
         .mono {
@@ -348,12 +550,6 @@
         }
         .hidden { display: none; }
 
-        .header-actions {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            flex-wrap: wrap;
-        }
         .menu-wrap {
             position: relative;
         }
@@ -377,11 +573,11 @@
             position: absolute;
             right: 0;
             top: calc(100% + 8px);
-            min-width: 230px;
+            min-width: 245px;
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: 12px;
-            box-shadow: 0 18px 36px rgba(0, 0, 0, 0.45);
+            box-shadow: 0 18px 36px rgba(0, 0, 0, 0.35);
             padding: 6px;
             z-index: 50;
         }
@@ -418,7 +614,7 @@
         .modal-backdrop {
             position: fixed;
             inset: 0;
-            background: rgba(15, 23, 42, 0.78);
+            background: rgba(15, 23, 42, 0.72);
             display: flex;
             align-items: center;
             justify-content: center;
@@ -432,10 +628,10 @@
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: var(--radius);
-            max-width: 440px;
+            max-width: 460px;
             width: 100%;
             padding: 24px;
-            box-shadow: 0 24px 48px rgba(0, 0, 0, 0.55);
+            box-shadow: 0 24px 48px rgba(0, 0, 0, 0.45);
         }
         .modal-card h3 {
             margin: 0 0 8px;
@@ -458,14 +654,20 @@
             display: flex;
             justify-content: flex-end;
             gap: 10px;
+            margin-top: 16px;
         }
         .btn-danger {
             background: var(--red);
-            color: #0f172a;
+            color: var(--btn-ink);
         }
 
+        @media (max-width: 900px) {
+            .split-form-table {
+                grid-template-columns: 1fr;
+            }
+        }
         @media (max-width: 720px) {
-            .filter-bar {
+            .filter-bar, .filter-bar-4 {
                 grid-template-columns: 1fr 1fr;
             }
         }
@@ -480,25 +682,68 @@
                     {% if spark_source %}
                         Spark Imports loaded: <strong>{{ imported_rows | length }} transaction{{ '' if (imported_rows | length) == 1 else 's' }}</strong> ({{ spark_source }})
                     {% else %}
-                        No Spark Excel export detected yet — upload one or log income manually
+                        No Spark Excel export detected yet — open the Income tab to upload one or log earnings manually
                     {% endif %}
                 </div>
             </div>
             <div class="header-actions">
-                <form class="upload-bar" action="{{ url_for('handle_upload_earnings') }}" method="POST" enctype="multipart/form-data">
-                    <input type="file" name="earnings_file" accept=".xlsx" required>
-                    <button type="submit" class="btn btn-secondary">Import Spark .xlsx</button>
-                </form>
+                <div class="theme-picker">
+                    <label for="theme-select">Theme</label>
+                    <select id="theme-select" aria-label="Color theme" onchange="applyTheme(this.value)">
+                        <option value="midnight">Midnight Slate</option>
+                        <option value="emerald">Emerald Forest</option>
+                        <option value="sunset">Sunset Amber</option>
+                        <option value="violet">Royal Violet</option>
+                        <option value="light">Clean Light</option>
+                        <option value="ocean">Ocean Breeze</option>
+                    </select>
+                </div>
                 <div class="menu-wrap">
                     <button type="button" class="hamburger-btn" id="hamburger-toggle" aria-label="Data menu" aria-expanded="false" onclick="toggleMenu(event)">&#9776;</button>
                     <div class="menu-dropdown hidden" id="hamburger-menu">
+                        <a href="{{ url_for('export_expenses') }}" class="menu-item" onclick="closeMenu()">&#128202; Export for Taxes (.xlsx)</a>
                         <a href="{{ url_for('backup_data') }}" class="menu-item" onclick="closeMenu()">&#128190; Backup All Data (.zip)</a>
+                        <button type="button" class="menu-item" onclick="openRestoreModal()">&#128229; Restore Backup (.zip)</button>
                         <div class="menu-divider"></div>
                         <button type="button" class="menu-item danger" onclick="openClearModal()">&#128465; Clear All Data (New Year)</button>
                     </div>
                 </div>
             </div>
         </header>
+
+        <!-- Top Navigation Tabs -->
+        <nav class="nav-tabs" role="tablist" aria-label="Dashboard sections">
+            <button type="button" role="tab" class="nav-tab {{ 'active' if active_tab == 'overview' else '' }}" data-tab="overview" aria-selected="{{ 'true' if active_tab == 'overview' else 'false' }}" onclick="switchTab('overview')">
+                Overview
+            </button>
+            <button type="button" role="tab" class="nav-tab {{ 'active' if active_tab == 'income' else '' }}" data-tab="income" aria-selected="{{ 'true' if active_tab == 'income' else 'false' }}" onclick="switchTab('income')">
+                Income <span class="tab-count">{{ (imported_rows | length) + (income_rows | length) }}</span>
+            </button>
+            <button type="button" role="tab" class="nav-tab {{ 'active' if active_tab == 'mileage' else '' }}" data-tab="mileage" aria-selected="{{ 'true' if active_tab == 'mileage' else 'false' }}" onclick="switchTab('mileage')">
+                Mileage <span class="tab-count">{{ mileage_rows | length }}</span>
+            </button>
+            <button type="button" role="tab" class="nav-tab {{ 'active' if active_tab == 'expenses' else '' }}" data-tab="expenses" aria-selected="{{ 'true' if active_tab == 'expenses' else 'false' }}" onclick="switchTab('expenses')">
+                Expenses <span class="tab-count">{{ expenses_rows | length }}</span>
+            </button>
+        </nav>
+
+        <!-- Restore Backup Confirmation Modal -->
+        <div class="modal-backdrop hidden" id="restore-modal" onclick="if (event.target === this) closeRestoreModal()">
+            <div class="modal-card">
+                <h3>Restore from backup (.zip)?</h3>
+                <p>Select a previously saved <code>BeMyOwnBoss_Backup_*.zip</code> file. Your current data will automatically be backed up to <code>backups/</code> first before restoring.</p>
+                <form action="{{ url_for('handle_restore_backup') }}" method="POST" enctype="multipart/form-data">
+                    <div class="form-group">
+                        <label for="restore-zip-input">Backup Archive (.zip)</label>
+                        <input id="restore-zip-input" type="file" name="backup_zip" accept=".zip" required>
+                    </div>
+                    <div class="modal-actions">
+                        <button type="button" class="btn-clear" onclick="closeRestoreModal()">Cancel</button>
+                        <button type="submit" class="btn btn-secondary">Restore Backup</button>
+                    </div>
+                </form>
+            </div>
+        </div>
 
         <!-- Clear All Data Confirmation Modal -->
         <div class="modal-backdrop hidden" id="clear-modal" onclick="if (event.target === this) closeClearModal()">
@@ -528,409 +773,204 @@
             {% endif %}
         {% endwith %}
 
-        <!-- KPI Summary Cards -->
-        <section class="kpi-grid">
-            <div class="card">
-                <div class="kpi-label">Total Earnings</div>
-                <div class="kpi-value positive">{{ total_earnings | currency }}</div>
-                <div class="kpi-sub">Spark: {{ spark_total | currency }} &middot; Manual: {{ manual_income_total | currency }}</div>
-            </div>
-            <div class="card">
-                <div class="kpi-label">Total Expenses</div>
-                <div class="kpi-value negative">{{ total_expenses | currency }}</div>
-                <div class="kpi-sub">{{ expenses_rows | length }} logged expense{{ '' if (expenses_rows | length) == 1 else 's' }}</div>
-            </div>
-            <div class="card">
-                <div class="kpi-label">Net Profit</div>
-                <div class="kpi-value {{ 'positive' if net_profit >= 0 else 'negative' }}">{{ net_profit | currency }}</div>
-                <div class="kpi-sub">Earnings minus expenses</div>
-            </div>
-            <div class="card">
-                <div class="kpi-label">Profit Margin</div>
-                <div class="kpi-value accent">{{ "%.1f" | format(profit_margin) }}%</div>
-                <div class="kpi-sub">Share of earnings kept</div>
-            </div>
-            <div class="card" title="Tracked separately from Net Profit so you can compare the IRS standard mileage deduction against actual vehicle expenses at tax time.">
-                <div class="kpi-label">Business Miles</div>
-                <div class="kpi-value mileage-accent">{{ total_business_miles | miles }} mi</div>
-                <div class="kpi-sub">Est. IRS: {{ est_mileage_deduction | currency }} &middot; {{ total_miles | miles }} total mi</div>
-            </div>
-        </section>
+        <!-- ==================== TAB 1: OVERVIEW ==================== -->
+        <div id="tab-overview" class="tab-panel {{ 'active' if active_tab == 'overview' else '' }}">
+            <section class="kpi-grid">
+                <div class="card">
+                    <div class="kpi-label">Total Earnings</div>
+                    <div class="kpi-value positive">{{ total_earnings | currency }}</div>
+                    <div class="kpi-sub">Spark: {{ spark_total | currency }} &middot; Manual: {{ manual_income_total | currency }}</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Total Expenses</div>
+                    <div class="kpi-value negative">{{ total_expenses | currency }}</div>
+                    <div class="kpi-sub">{{ expenses_rows | length }} logged expense{{ '' if (expenses_rows | length) == 1 else 's' }}</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Net Profit</div>
+                    <div class="kpi-value {{ 'positive' if net_profit >= 0 else 'negative' }}">{{ net_profit | currency }}</div>
+                    <div class="kpi-sub">Earnings minus expenses</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Profit Margin</div>
+                    <div class="kpi-value accent">{{ "%.1f" | format(profit_margin) }}%</div>
+                    <div class="kpi-sub">Share of earnings kept</div>
+                </div>
+                <div class="card" title="Tracked separately from Net Profit so you can compare the IRS standard mileage deduction against actual vehicle expenses at tax time.">
+                    <div class="kpi-label">Business Miles</div>
+                    <div class="kpi-value mileage-accent">{{ total_business_miles | miles }} mi</div>
+                    <div class="kpi-sub">Est. IRS: {{ est_mileage_deduction | currency }} &middot; {{ total_miles | miles }} total mi</div>
+                </div>
+            </section>
 
-        <!-- Quick-Add Forms -->
-        <section class="three-col">
-            <div class="card">
-                <h2>Add Expense</h2>
-                <form action="{{ url_for('handle_add_expense') }}" method="POST" enctype="multipart/form-data">
-                    <div class="form-grid">
-                        <div class="form-group">
-                            <label for="exp-date">Date</label>
-                            <input id="exp-date" type="date" name="date" value="{{ today }}" required>
-                        </div>
-                        <div class="form-group">
-                            <label for="exp-amount">Amount ($)</label>
-                            <input id="exp-amount" type="number" name="amount" step="0.01" min="0.01" placeholder="25.00" required>
-                        </div>
-                        <div class="form-group full">
-                            <label for="exp-cat">Category</label>
-                            <select id="exp-cat" name="category" onchange="toggleCustomCategory(this.value)">
-                                {% for cat in expense_categories %}
-                                    <option value="{{ cat }}">{{ cat }}</option>
-                                {% endfor %}
-                                <option value="__custom__">+ New Category...</option>
-                            </select>
-                        </div>
-                        <div class="form-group full hidden" id="custom-cat-wrap">
-                            <label for="custom-cat">New Category Name</label>
-                            <input id="custom-cat" type="text" name="custom_category" placeholder="e.g., Car Wash, Phone Mount">
-                        </div>
-                        <div class="form-group full">
-                            <label for="exp-desc">Description</label>
-                            <input id="exp-desc" type="text" name="description" placeholder="e.g., Shell gas fill-up" required>
-                        </div>
-                        <div class="form-group full">
-                            <label for="exp-receipt">Receipt (optional)</label>
-                            <input id="exp-receipt" type="file" name="receipt" accept="image/*,.pdf">
-                        </div>
-                    </div>
-                    <button type="submit" class="btn btn-expense">Save Expense</button>
-                </form>
-            </div>
+            <section class="card quick-actions">
+                <span class="kpi-sub">Quick jump to log or manage records:</span>
+                <div class="quick-actions-group">
+                    <button type="button" class="btn btn-pill-income" onclick="switchTab('income')">+ Log / Import Income</button>
+                    <button type="button" class="btn btn-pill-mileage" onclick="switchTab('mileage')">+ Log Weekly Mileage</button>
+                    <button type="button" class="btn btn-pill-expense" onclick="switchTab('expenses')">+ Log Expense</button>
+                    <a href="{{ url_for('export_expenses') }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
+                </div>
+            </section>
 
-            <div class="card">
-                <h2>Add Income</h2>
-                <form action="{{ url_for('handle_add_income') }}" method="POST">
-                    <div class="form-grid">
-                        <div class="form-group">
-                            <label for="inc-date">Date</label>
-                            <input id="inc-date" type="date" name="date" value="{{ today }}" required>
-                        </div>
-                        <div class="form-group">
-                            <label for="inc-amount">Amount ($)</label>
-                            <input id="inc-amount" type="number" name="amount" step="0.01" min="0.01" placeholder="45.50" required>
-                        </div>
-                        <div class="form-group full">
-                            <label for="inc-cat">Category</label>
-                            <select id="inc-cat" name="category">
-                                {% for cat in income_categories %}
-                                    <option value="{{ cat }}">{{ cat }}</option>
-                                {% endfor %}
-                            </select>
-                        </div>
-                        <div class="form-group full">
-                            <label for="inc-desc">Description</label>
-                            <input id="inc-desc" type="text" name="description" placeholder="e.g., Evening Spark shift or cash tip" required>
-                        </div>
-                    </div>
-                    <button type="submit" class="btn btn-income">Save Income</button>
-                </form>
-            </div>
+            <section class="two-col">
+                <div class="card">
+                    <h2>Earnings vs. Expenses</h2>
+                    <div id="chart-overview" class="chart-box"></div>
+                </div>
+                <div class="card">
+                    <h2>Expenses by Category</h2>
+                    <div id="chart-categories" class="chart-box"></div>
+                </div>
+            </section>
 
-            <div class="card">
-                <h2>Log Weekly Mileage</h2>
-                <form action="{{ url_for('handle_add_mileage') }}" method="POST">
-                    <input type="hidden" id="mil-entry-mode" name="entry_mode" value="odometer">
-                    <div class="mode-toggle" role="group" aria-label="Mileage entry mode">
-                        <button type="button" id="btn-mode-odometer" class="mode-btn active" onclick="setMileageMode('odometer')">End Odometer</button>
-                        <button type="button" id="btn-mode-direct" class="mode-btn" onclick="setMileageMode('direct')">Weekly Miles</button>
-                    </div>
-                    <div class="form-grid">
-                        <div class="form-group full">
-                            <label for="mil-week">Week Ending (Sun)</label>
-                            <input id="mil-week" type="date" name="week_ending" value="{{ default_sunday }}" onchange="updateMileagePreview()" required>
-                        </div>
-                        <div class="form-group" id="odo-start-wrap">
-                            <label for="mil-odo-start">Start Odometer</label>
-                            <input id="mil-odo-start" type="number" name="odometer_start" step="1" min="0" inputmode="numeric" value="{{ latest_odometer if latest_odometer is not none else '' }}" placeholder="e.g., 115418" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)" required>
-                        </div>
-                        <div class="form-group" id="odo-end-wrap">
-                            <label for="mil-odo-end">End Odometer</label>
-                            <input id="mil-odo-end" type="number" name="odometer_end" step="1" min="1" inputmode="numeric" placeholder="{{ (latest_odometer + 300) if latest_odometer is not none else 'e.g., 115718' }}" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)" required>
-                        </div>
-                        <div class="form-group full hidden" id="direct-miles-wrap">
-                            <label for="mil-total">Total Weekly Miles</label>
-                            <input id="mil-total" type="number" name="total_miles" step="1" min="1" inputmode="numeric" placeholder="250" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)">
-                        </div>
-                        <div class="form-group full">
-                            <label for="mil-commute">Commute Miles (%)</label>
-                            <select id="mil-commute" name="commute_pct" onchange="updateMileagePreview()">
-                                {% for pct in commute_pct_options %}
-                                    <option value="{{ pct }}" {{ 'selected' if pct == default_commute_pct else '' }}>{{ pct }}% commute ({{ 100 - pct }}% business)</option>
-                                {% endfor %}
-                            </select>
-                        </div>
-                        <div class="form-group full">
-                            <div id="mileage-preview" class="mileage-preview">
-                                Enter your end-of-week odometer reading to preview weekly miles &amp; IRS deduction.
+            <section class="card full-card">
+                <div class="card-header">
+                    <h2>Weekly Mileage Trend</h2>
+                    <span class="kpi-sub">Business vs. commute miles by week ending</span>
+                </div>
+                <div id="chart-mileage" class="chart-box-tall"></div>
+            </section>
+        </div>
+
+        <!-- ==================== TAB 2: INCOME ==================== -->
+        <div id="tab-income" class="tab-panel {{ 'active' if active_tab == 'income' else '' }}">
+            <section class="kpi-grid">
+                <div class="card">
+                    <div class="kpi-label">Total Earnings</div>
+                    <div class="kpi-value positive">{{ total_earnings | currency }}</div>
+                    <div class="kpi-sub">Spark imports + manual entries</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Spark Imports</div>
+                    <div class="kpi-value positive">{{ spark_total | currency }}</div>
+                    <div class="kpi-sub">{{ imported_rows | length }} imported transaction{{ '' if (imported_rows | length) == 1 else 's' }}</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Manual Income</div>
+                    <div class="kpi-value accent">{{ manual_income_total | currency }}</div>
+                    <div class="kpi-sub">{{ income_rows | length }} manual entr{{ 'y' if (income_rows | length) == 1 else 'ies' }}</div>
+                </div>
+            </section>
+
+            <section class="two-col">
+                <div class="card">
+                    <h2>Add Manual Income</h2>
+                    <form action="{{ url_for('handle_add_income') }}" method="POST">
+                        <input type="hidden" name="active_tab" value="income">
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="inc-date">Date</label>
+                                <input id="inc-date" type="date" name="date" value="{{ today }}" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="inc-amount">Amount ($)</label>
+                                <input id="inc-amount" type="number" name="amount" step="0.01" min="0.01" placeholder="45.50" required>
+                            </div>
+                            <div class="form-group full">
+                                <label for="inc-cat">Category</label>
+                                <select id="inc-cat" name="category">
+                                    {% for cat in income_categories %}
+                                        <option value="{{ cat }}">{{ cat }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="form-group full">
+                                <label for="inc-desc">Description</label>
+                                <input id="inc-desc" type="text" name="description" placeholder="e.g., Evening Spark shift or cash tip" required>
                             </div>
                         </div>
-                        <div class="form-group full">
-                            <label for="mil-notes">Notes (optional)</label>
-                            <input id="mil-notes" type="text" name="notes" placeholder="e.g., Holiday rush, mostly local zones">
+                        <button type="submit" class="btn btn-income">Save Income</button>
+                    </form>
+                </div>
+
+                <div class="card">
+                    <h2>Import Spark Earnings (.xlsx)</h2>
+                    <p class="kpi-sub" style="margin: 0 0 14px;">
+                        Upload an earnings export downloaded from the Walmart Spark Driver portal. Overlapping dates are safe — duplicate transactions are skipped automatically.
+                    </p>
+                    <form action="{{ url_for('handle_upload_earnings') }}" method="POST" enctype="multipart/form-data">
+                        <input type="hidden" name="active_tab" value="income">
+                        <div class="form-group" style="margin-bottom: 12px;">
+                            <label for="earnings-file-input">Spark Excel Export (.xlsx)</label>
+                            <input id="earnings-file-input" type="file" name="earnings_file" accept=".xlsx" required>
                         </div>
-                    </div>
-                    <button type="submit" class="btn btn-mileage">Save Weekly Mileage</button>
-                </form>
-            </div>
-        </section>
+                        <button type="submit" class="btn btn-secondary" style="width: 100%;">Import Spark .xlsx</button>
+                    </form>
+                </div>
+            </section>
 
-        <!-- Charts -->
-        <section class="two-col">
-            <div class="card">
-                <h2>Expenses by Category</h2>
-                <div id="chart-categories" class="chart-box"></div>
-            </div>
-            <div class="card">
-                <h2>Earnings vs. Expenses</h2>
-                <div id="chart-overview" class="chart-box"></div>
-            </div>
-        </section>
-
-        <section class="card full-card">
-            <div class="card-header">
-                <h2>Weekly Mileage Trend</h2>
-                <span class="kpi-sub">Business vs. commute miles by week ending</span>
-            </div>
-            <div id="chart-mileage" class="chart-box-tall"></div>
-        </section>
-
-        <!-- Weekly Mileage Log -->
-        <section class="card full-card">
-            <div class="card-header">
-                <h2>Weekly Mileage Log</h2>
-                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                    <span class="kpi-sub">Tracked separately from Net Profit (for IRS standard mileage comparison)</span>
-                    <a href="{{ url_for('export_expenses') }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
-                </div>
-            </div>
-            {% if mileage_rows %}
-                <div class="filter-bar filter-bar-4">
-                    <div class="form-group">
-                        <label for="mil-filter-search">Search Notes</label>
-                        <input id="mil-filter-search" type="text" placeholder="Search notes or week..." oninput="filterMileage()">
-                    </div>
-                    <div class="form-group">
-                        <label for="mil-filter-from">From</label>
-                        <input id="mil-filter-from" type="date" onchange="filterMileage()">
-                    </div>
-                    <div class="form-group">
-                        <label for="mil-filter-to">To</label>
-                        <input id="mil-filter-to" type="date" onchange="filterMileage()">
-                    </div>
-                    <button type="button" class="btn-clear" onclick="clearMileageFilters()">Clear</button>
-                </div>
-                <div class="filter-meta">
-                    <span id="mil-filter-count">Showing {{ mileage_rows | length }} of {{ mileage_rows | length }} week{{ '' if (mileage_rows | length) == 1 else 's' }}</span>
-                    <span id="mil-filter-total">Business: {{ total_business_miles | miles }} mi ({{ total_miles | miles }} total) &middot; Est. IRS Deduction: {{ est_mileage_deduction | currency }}</span>
-                </div>
-                <div class="table-scroll">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>Week Ending</th>
-                                <th>Odometer</th>
-                                <th>Total Miles</th>
-                                <th>Commute %</th>
-                                <th>Commute Mi</th>
-                                <th>Business Mi</th>
-                                <th>Est. IRS Deduction</th>
-                                <th>Notes</th>
-                                <th></th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for row in mileage_rows %}
-                                <tr
-                                    class="mileage-row"
-                                    data-date="{{ row.week_ending }}"
-                                    data-search="{{ (row.week_ending ~ ' ' ~ (row.week_ending | us_date) ~ ' ' ~ (row.odometer_start or '') ~ ' ' ~ (row.odometer_end or '') ~ ' ' ~ row.notes) | lower }}"
-                                    data-total="{{ row.total_miles }}"
-                                    data-business="{{ row.business_miles }}"
-                                    data-deduction="{{ row.est_deduction }}"
-                                >
-                                    <td>{{ row.week_ending | us_date }}</td>
-                                    <td class="mono">
-                                        {% if row.odometer_start is not none and row.odometer_end is not none %}
-                                            {{ "{:,}".format(row.odometer_start) }} &rarr; {{ "{:,}".format(row.odometer_end) }}
-                                        {% else %}
-                                            —
-                                        {% endif %}
-                                    </td>
-                                    <td><strong>{{ row.total_miles | miles }}</strong></td>
-                                    <td><span class="badge badge-purple">{{ row.commute_pct }}%</span></td>
-                                    <td>{{ row.commute_miles | miles }}</td>
-                                    <td class="mileage-accent"><strong>{{ row.business_miles | miles }}</strong></td>
-                                    <td class="positive" title="IRS rate: ${{ '%.3f' | format(row.irs_rate) }}/mi">{{ row.est_deduction | currency }} <span class="mono">(@${{ "%.3f" | format(row.irs_rate) }})</span></td>
-                                    <td>{{ row.notes or "—" }}</td>
-                                    <td>
-                                        <form action="{{ url_for('handle_delete_mileage', row_id=row.id) }}" method="POST">
-                                            <button type="submit" class="btn-delete">Delete</button>
-                                        </form>
-                                    </td>
-                                </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                    <div id="no-mil-matches" class="empty hidden">No weekly mileage entries match your filters.</div>
-                </div>
-            {% else %}
-                <div class="empty">No weekly mileage logged yet. Enter your Sunday mileage total above.</div>
-            {% endif %}
-        </section>
-
-        <!-- Imported Spark Income (Filterable) -->
-        <section class="card full-card">
-            <div class="card-header">
-                <h2>Imported Spark Income</h2>
-                <span class="kpi-sub">Merged &amp; deduplicated across uploads</span>
-            </div>
-            {% if imported_rows %}
-                <div class="filter-bar">
-                    <div class="form-group">
-                        <label for="imp-filter-search">Search</label>
-                        <input id="imp-filter-search" type="text" placeholder="Description or Trip ID..." oninput="filterImportedIncome()">
-                    </div>
-                    <div class="form-group">
-                        <label for="imp-filter-category">Category</label>
-                        <select id="imp-filter-category" onchange="filterImportedIncome()">
-                            <option value="">All Categories</option>
-                            {% for cat in imported_categories %}
-                                <option value="{{ cat }}">{{ cat }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label for="imp-filter-from">From</label>
-                        <input id="imp-filter-from" type="date" onchange="filterImportedIncome()">
-                    </div>
-                    <div class="form-group">
-                        <label for="imp-filter-to">To</label>
-                        <input id="imp-filter-to" type="date" onchange="filterImportedIncome()">
-                    </div>
-                    <button type="button" class="btn-clear" onclick="clearImportedFilters()">Clear</button>
-                </div>
-                <div class="filter-meta">
-                    <span id="imp-filter-count">Showing {{ imported_rows | length }} of {{ imported_rows | length }}</span>
-                    <span id="imp-filter-total">Filtered Total: {{ spark_total | currency }}</span>
-                </div>
-                <div class="table-scroll">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>Date</th>
-                                <th>Category</th>
-                                <th>Description</th>
-                                <th>Trip ID</th>
-                                <th>Amount</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for row in imported_rows %}
-                                <tr
-                                    class="imported-row"
-                                    data-date="{{ row.date }}"
-                                    data-category="{{ row.category }}"
-                                    data-search="{{ (row.description ~ ' ' ~ row.trip_id ~ ' ' ~ row.category) | lower }}"
-                                    data-amount="{{ row.amount }}"
-                                >
-                                    <td>{{ row.date or "—" }}</td>
-                                    <td><span class="badge badge-green">{{ row.category }}</span></td>
-                                    <td>{{ row.description }}</td>
-                                    <td class="mono">{{ row.trip_id or "—" }}</td>
-                                    <td class="positive">{{ row.amount | currency }}</td>
-                                </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                    <div id="no-imp-matches" class="empty hidden">No imported income matches your filters.</div>
-                </div>
-            {% else %}
-                <div class="empty">No Spark income imported yet. Upload a Spark <code>.xlsx</code> export above.</div>
-            {% endif %}
-        </section>
-
-        <!-- Transaction Tables -->
-        <section class="two-col">
-            <div class="card">
+            <section class="card full-card">
                 <div class="card-header">
-                    <h2>Logged Expenses</h2>
-                    <a href="{{ url_for('export_expenses') }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
+                    <h2>Imported Spark Income</h2>
+                    <span class="kpi-sub">Merged &amp; deduplicated across uploads</span>
                 </div>
-                {% if expenses_rows %}
+                {% if imported_rows %}
                     <div class="filter-bar">
                         <div class="form-group">
-                            <label for="filter-search">Search</label>
-                            <input id="filter-search" type="text" placeholder="Description..." oninput="filterExpenses()">
+                            <label for="imp-filter-search">Search</label>
+                            <input id="imp-filter-search" type="text" placeholder="Description or Trip ID..." oninput="filterImportedIncome()">
                         </div>
                         <div class="form-group">
-                            <label for="filter-category">Category</label>
-                            <select id="filter-category" onchange="filterExpenses()">
+                            <label for="imp-filter-category">Category</label>
+                            <select id="imp-filter-category" onchange="filterImportedIncome()">
                                 <option value="">All Categories</option>
-                                {% for cat in expense_categories %}
+                                {% for cat in imported_categories %}
                                     <option value="{{ cat }}">{{ cat }}</option>
                                 {% endfor %}
                             </select>
                         </div>
                         <div class="form-group">
-                            <label for="filter-from">From</label>
-                            <input id="filter-from" type="date" onchange="filterExpenses()">
+                            <label for="imp-filter-from">From</label>
+                            <input id="imp-filter-from" type="date" onchange="filterImportedIncome()">
                         </div>
                         <div class="form-group">
-                            <label for="filter-to">To</label>
-                            <input id="filter-to" type="date" onchange="filterExpenses()">
+                            <label for="imp-filter-to">To</label>
+                            <input id="imp-filter-to" type="date" onchange="filterImportedIncome()">
                         </div>
-                        <button type="button" class="btn-clear" onclick="clearExpenseFilters()">Clear</button>
+                        <button type="button" class="btn-clear" onclick="clearImportedFilters()">Clear</button>
                     </div>
                     <div class="filter-meta">
-                        <span id="filter-count">Showing {{ expenses_rows | length }} of {{ expenses_rows | length }}</span>
-                        <span id="filter-total">Filtered Total: {{ total_expenses | currency }}</span>
+                        <span id="imp-filter-count">Showing {{ imported_rows | length }} of {{ imported_rows | length }}</span>
+                        <span id="imp-filter-total">Filtered Total: {{ spark_total | currency }}</span>
                     </div>
                     <div class="table-scroll">
-                        <table id="expenses-table">
+                        <table>
                             <thead>
                                 <tr>
                                     <th>Date</th>
                                     <th>Category</th>
                                     <th>Description</th>
+                                    <th>Trip ID</th>
                                     <th>Amount</th>
-                                    <th></th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {% for row in expenses_rows %}
+                                {% for row in imported_rows %}
                                     <tr
-                                        class="expense-row"
+                                        class="imported-row"
                                         data-date="{{ row.date }}"
                                         data-category="{{ row.category }}"
-                                        data-description="{{ row.description | lower }}"
+                                        data-search="{{ (row.description ~ ' ' ~ row.trip_id ~ ' ' ~ row.category) | lower }}"
                                         data-amount="{{ row.amount }}"
                                     >
-                                        <td>{{ row.date }}</td>
-                                        <td><span class="badge">{{ row.category }}</span></td>
-                                        <td>
-                                            {{ row.description }}
-                                            {% if row.receipt_filename %}
-                                                <br><a class="receipt-link" href="{{ url_for('serve_receipt', filename=row.receipt_filename) }}" target="_blank">View receipt</a>
-                                            {% endif %}
-                                        </td>
-                                        <td class="negative">{{ row.amount | currency }}</td>
-                                        <td>
-                                            <form action="{{ url_for('handle_delete_expense', row_id=row.id) }}" method="POST">
-                                                <button type="submit" class="btn-delete">Delete</button>
-                                            </form>
-                                        </td>
+                                        <td>{{ row.date or "—" }}</td>
+                                        <td><span class="badge badge-green">{{ row.category }}</span></td>
+                                        <td>{{ row.description }}</td>
+                                        <td class="mono">{{ row.trip_id or "—" }}</td>
+                                        <td class="positive">{{ row.amount | currency }}</td>
                                     </tr>
                                 {% endfor %}
                             </tbody>
                         </table>
-                        <div id="no-filter-matches" class="empty hidden">No expenses match your filters.</div>
+                        <div id="no-imp-matches" class="empty hidden">No imported income matches your filters.</div>
                     </div>
                 {% else %}
-                    <div class="empty">No expenses logged yet.</div>
+                    <div class="empty">No Spark income imported yet. Upload a Spark <code>.xlsx</code> export above.</div>
                 {% endif %}
-            </div>
+            </section>
 
-            <div class="card">
+            <section class="card full-card">
                 <h2>Manual Income Entries</h2>
                 {% if income_rows %}
                     <div class="table-scroll">
@@ -953,6 +993,7 @@
                                         <td class="positive">{{ row.amount | currency }}</td>
                                         <td>
                                             <form action="{{ url_for('handle_delete_income', row_id=row.id) }}" method="POST">
+                                                <input type="hidden" name="active_tab" value="income">
                                                 <button type="submit" class="btn-delete">Delete</button>
                                             </form>
                                         </td>
@@ -964,11 +1005,433 @@
                 {% else %}
                     <div class="empty">No manual income entries yet.</div>
                 {% endif %}
-            </div>
-        </section>
+            </section>
+        </div>
+
+        <!-- ==================== TAB 3: MILEAGE ==================== -->
+        <div id="tab-mileage" class="tab-panel {{ 'active' if active_tab == 'mileage' else '' }}">
+            <section class="kpi-grid">
+                <div class="card">
+                    <div class="kpi-label">Business Miles</div>
+                    <div class="kpi-value mileage-accent">{{ total_business_miles | miles }} mi</div>
+                    <div class="kpi-sub">{{ mileage_rows | length }} logged week{{ '' if (mileage_rows | length) == 1 else 's' }}</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Total Miles Driven</div>
+                    <div class="kpi-value">{{ total_miles | miles }} mi</div>
+                    <div class="kpi-sub">Commute: {{ total_commute_miles | miles }} mi</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Est. IRS Deduction</div>
+                    <div class="kpi-value positive">{{ est_mileage_deduction | currency }}</div>
+                    <div class="kpi-sub">Separate from Net Profit (standard rate)</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Latest Odometer</div>
+                    <div class="kpi-value accent">{{ "{:,}".format(latest_odometer) if latest_odometer is not none else "—" }}</div>
+                    <div class="kpi-sub">Auto-fills next week's start reading</div>
+                </div>
+            </section>
+
+            <section class="split-form-table">
+                <div class="card">
+                    <h2>Log Weekly Mileage</h2>
+                    <form action="{{ url_for('handle_add_mileage') }}" method="POST">
+                        <input type="hidden" name="active_tab" value="mileage">
+                        <input type="hidden" id="mil-entry-mode" name="entry_mode" value="odometer">
+                        <div class="mode-toggle" role="group" aria-label="Mileage entry mode">
+                            <button type="button" id="btn-mode-odometer" class="mode-btn active" onclick="setMileageMode('odometer')">End Odometer</button>
+                            <button type="button" id="btn-mode-direct" class="mode-btn" onclick="setMileageMode('direct')">Weekly Miles</button>
+                        </div>
+                        <div class="form-grid">
+                            <div class="form-group full">
+                                <label for="mil-week">Week Ending (Sun)</label>
+                                <input id="mil-week" type="date" name="week_ending" value="{{ default_sunday }}" onchange="updateMileagePreview()" required>
+                            </div>
+                            <div class="form-group" id="odo-start-wrap">
+                                <label for="mil-odo-start">Start Odometer</label>
+                                <input id="mil-odo-start" type="number" name="odometer_start" step="1" min="0" inputmode="numeric" value="{{ latest_odometer if latest_odometer is not none else '' }}" placeholder="e.g., 115418" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)" required>
+                            </div>
+                            <div class="form-group" id="odo-end-wrap">
+                                <label for="mil-odo-end">End Odometer</label>
+                                <input id="mil-odo-end" type="number" name="odometer_end" step="1" min="1" inputmode="numeric" placeholder="{{ (latest_odometer + 300) if latest_odometer is not none else 'e.g., 115718' }}" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)" required>
+                            </div>
+                            <div class="form-group full hidden" id="direct-miles-wrap">
+                                <label for="mil-total">Total Weekly Miles</label>
+                                <input id="mil-total" type="number" name="total_miles" step="1" min="1" inputmode="numeric" placeholder="250" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)">
+                            </div>
+                            <div class="form-group full">
+                                <label for="mil-commute">Commute Miles (%)</label>
+                                <select id="mil-commute" name="commute_pct" onchange="updateMileagePreview()">
+                                    {% for pct in commute_pct_options %}
+                                        <option value="{{ pct }}" {{ 'selected' if pct == default_commute_pct else '' }}>{{ pct }}% commute ({{ 100 - pct }}% business)</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="form-group full">
+                                <div id="mileage-preview" class="mileage-preview">
+                                    Enter your end-of-week odometer reading to preview weekly miles &amp; IRS deduction.
+                                </div>
+                            </div>
+                            <div class="form-group full">
+                                <label for="mil-notes">Notes (optional)</label>
+                                <input id="mil-notes" type="text" name="notes" placeholder="e.g., Holiday rush, mostly local zones">
+                            </div>
+                        </div>
+                        <button type="submit" class="btn btn-mileage">Save Weekly Mileage</button>
+                    </form>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Weekly Mileage Log</h2>
+                        <a href="{{ url_for('export_expenses') }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
+                    </div>
+                    {% if mileage_rows %}
+                        <div class="filter-bar filter-bar-4">
+                            <div class="form-group">
+                                <label for="mil-filter-search">Search</label>
+                                <input id="mil-filter-search" type="text" placeholder="Date, odometer, notes..." oninput="filterMileage()">
+                            </div>
+                            <div class="form-group">
+                                <label for="mil-filter-from">From</label>
+                                <input id="mil-filter-from" type="date" onchange="filterMileage()">
+                            </div>
+                            <div class="form-group">
+                                <label for="mil-filter-to">To</label>
+                                <input id="mil-filter-to" type="date" onchange="filterMileage()">
+                            </div>
+                            <button type="button" class="btn-clear" onclick="clearMileageFilters()">Clear</button>
+                        </div>
+                        <div class="filter-meta">
+                            <span id="mil-filter-count">Showing {{ mileage_rows | length }} of {{ mileage_rows | length }} week{{ '' if (mileage_rows | length) == 1 else 's' }}</span>
+                            <span id="mil-filter-total">Business: {{ total_business_miles | miles }} mi ({{ total_miles | miles }} total) &middot; Est. IRS: {{ est_mileage_deduction | currency }}</span>
+                        </div>
+                        <div class="table-scroll">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Week Ending</th>
+                                        <th>Odometer</th>
+                                        <th>Total</th>
+                                        <th>Commute</th>
+                                        <th>Business</th>
+                                        <th>Est. IRS</th>
+                                        <th>Notes</th>
+                                        <th></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for row in mileage_rows %}
+                                        <tr
+                                            class="mileage-row"
+                                            data-date="{{ row.week_ending }}"
+                                            data-search="{{ (row.week_ending ~ ' ' ~ (row.week_ending | us_date) ~ ' ' ~ (row.odometer_start or '') ~ ' ' ~ (row.odometer_end or '') ~ ' ' ~ row.notes) | lower }}"
+                                            data-total="{{ row.total_miles }}"
+                                            data-business="{{ row.business_miles }}"
+                                            data-deduction="{{ row.est_deduction }}"
+                                        >
+                                            <td>{{ row.week_ending | us_date }}</td>
+                                            <td class="mono">
+                                                {% if row.odometer_start is not none and row.odometer_end is not none %}
+                                                    {{ "{:,}".format(row.odometer_start) }} &rarr; {{ "{:,}".format(row.odometer_end) }}
+                                                {% else %}
+                                                    —
+                                                {% endif %}
+                                            </td>
+                                            <td><strong>{{ row.total_miles | miles }}</strong></td>
+                                            <td><span class="badge badge-purple">{{ row.commute_pct }}%</span> <span class="mono">({{ row.commute_miles | miles }})</span></td>
+                                            <td class="mileage-accent"><strong>{{ row.business_miles | miles }}</strong></td>
+                                            <td class="positive" title="IRS rate: ${{ '%.3f' | format(row.irs_rate) }}/mi">{{ row.est_deduction | currency }} <span class="mono">(@${{ "%.3f" | format(row.irs_rate) }})</span></td>
+                                            <td>{{ row.notes or "—" }}</td>
+                                            <td>
+                                                <form action="{{ url_for('handle_delete_mileage', row_id=row.id) }}" method="POST">
+                                                    <input type="hidden" name="active_tab" value="mileage">
+                                                    <button type="submit" class="btn-delete">Delete</button>
+                                                </form>
+                                            </td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                            <div id="no-mil-matches" class="empty hidden">No weekly mileage entries match your filters.</div>
+                        </div>
+                    {% else %}
+                        <div class="empty">No weekly mileage logged yet. Enter your Sunday odometer reading on the left.</div>
+                    {% endif %}
+                </div>
+            </section>
+        </div>
+
+        <!-- ==================== TAB 4: EXPENSES ==================== -->
+        <div id="tab-expenses" class="tab-panel {{ 'active' if active_tab == 'expenses' else '' }}">
+            <section class="kpi-grid">
+                <div class="card">
+                    <div class="kpi-label">Total Expenses</div>
+                    <div class="kpi-value negative">{{ total_expenses | currency }}</div>
+                    <div class="kpi-sub">{{ expenses_rows | length }} logged expense{{ '' if (expenses_rows | length) == 1 else 's' }}</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Top Category</div>
+                    <div class="kpi-value accent">{{ top_expense_category or "—" }}</div>
+                    <div class="kpi-sub">
+                        {% if top_expense_category %}
+                            {{ top_expense_amount | currency }} total spend
+                        {% else %}
+                            No expenses logged yet
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Compare with IRS Mileage</div>
+                    <div class="kpi-value positive">{{ est_mileage_deduction | currency }}</div>
+                    <div class="kpi-sub">{{ total_business_miles | miles }} business miles logged</div>
+                </div>
+            </section>
+
+            <section class="split-form-table">
+                <div class="card">
+                    <h2>Add Expense</h2>
+                    <form action="{{ url_for('handle_add_expense') }}" method="POST" enctype="multipart/form-data">
+                        <input type="hidden" name="active_tab" value="expenses">
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="exp-date">Date</label>
+                                <input id="exp-date" type="date" name="date" value="{{ today }}" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="exp-amount">Amount ($)</label>
+                                <input id="exp-amount" type="number" name="amount" step="0.01" min="0.01" placeholder="25.00" required>
+                            </div>
+                            <div class="form-group full">
+                                <label for="exp-cat">Category</label>
+                                <select id="exp-cat" name="category" onchange="toggleCustomCategory(this.value)">
+                                    {% for cat in expense_categories %}
+                                        <option value="{{ cat }}">{{ cat }}</option>
+                                    {% endfor %}
+                                    <option value="__custom__">+ New Category...</option>
+                                </select>
+                            </div>
+                            <div class="form-group full hidden" id="custom-cat-wrap">
+                                <label for="custom-cat">New Category Name</label>
+                                <input id="custom-cat" type="text" name="custom_category" placeholder="e.g., Car Wash, Phone Mount">
+                            </div>
+                            <div class="form-group full">
+                                <label for="exp-desc">Description</label>
+                                <input id="exp-desc" type="text" name="description" placeholder="e.g., Shell gas fill-up" required>
+                            </div>
+                            <div class="form-group full">
+                                <label for="exp-receipt">Receipt (optional)</label>
+                                <input id="exp-receipt" type="file" name="receipt" accept="image/*,.pdf">
+                            </div>
+                        </div>
+                        <button type="submit" class="btn btn-expense">Save Expense</button>
+                    </form>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Logged Expenses</h2>
+                        <a href="{{ url_for('export_expenses') }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
+                    </div>
+                    {% if expenses_rows %}
+                        <div class="filter-bar">
+                            <div class="form-group">
+                                <label for="filter-search">Search</label>
+                                <input id="filter-search" type="text" placeholder="Description..." oninput="filterExpenses()">
+                            </div>
+                            <div class="form-group">
+                                <label for="filter-category">Category</label>
+                                <select id="filter-category" onchange="filterExpenses()">
+                                    <option value="">All Categories</option>
+                                    {% for cat in expense_categories %}
+                                        <option value="{{ cat }}">{{ cat }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="filter-from">From</label>
+                                <input id="filter-from" type="date" onchange="filterExpenses()">
+                            </div>
+                            <div class="form-group">
+                                <label for="filter-to">To</label>
+                                <input id="filter-to" type="date" onchange="filterExpenses()">
+                            </div>
+                            <button type="button" class="btn-clear" onclick="clearExpenseFilters()">Clear</button>
+                        </div>
+                        <div class="filter-meta">
+                            <span id="filter-count">Showing {{ expenses_rows | length }} of {{ expenses_rows | length }}</span>
+                            <span id="filter-total">Filtered Total: {{ total_expenses | currency }}</span>
+                        </div>
+                        <div class="table-scroll">
+                            <table id="expenses-table">
+                                <thead>
+                                    <tr>
+                                        <th>Date</th>
+                                        <th>Category</th>
+                                        <th>Description</th>
+                                        <th>Amount</th>
+                                        <th></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for row in expenses_rows %}
+                                        <tr
+                                            class="expense-row"
+                                            data-date="{{ row.date }}"
+                                            data-category="{{ row.category }}"
+                                            data-description="{{ row.description | lower }}"
+                                            data-amount="{{ row.amount }}"
+                                        >
+                                            <td>{{ row.date }}</td>
+                                            <td><span class="badge">{{ row.category }}</span></td>
+                                            <td>
+                                                {{ row.description }}
+                                                {% if row.receipt_filename %}
+                                                    <br><a class="receipt-link" href="{{ url_for('serve_receipt', filename=row.receipt_filename) }}" target="_blank">View receipt</a>
+                                                {% endif %}
+                                            </td>
+                                            <td class="negative">{{ row.amount | currency }}</td>
+                                            <td>
+                                                <form action="{{ url_for('handle_delete_expense', row_id=row.id) }}" method="POST">
+                                                    <input type="hidden" name="active_tab" value="expenses">
+                                                    <button type="submit" class="btn-delete">Delete</button>
+                                                </form>
+                                            </td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                            <div id="no-filter-matches" class="empty hidden">No expenses match your filters.</div>
+                        </div>
+                    {% else %}
+                        <div class="empty">No expenses logged yet.</div>
+                    {% endif %}
+                </div>
+            </section>
+        </div>
     </div>
 
     <script>
+        const VALID_TABS = ["overview", "income", "mileage", "expenses"];
+        const catData = {{ cat_chart_json | safe }};
+        const overviewData = {{ overview_chart_json | safe }};
+        const mileageData = {{ mileage_chart_json | safe }};
+        const irsMileageRates = {{ irs_mileage_rates_json | safe }};
+
+        function switchTab(tabName) {
+            const target = VALID_TABS.includes(tabName) ? tabName : "overview";
+            document.querySelectorAll(".nav-tab").forEach((btn) => {
+                const isActive = btn.dataset.tab === target;
+                btn.classList.toggle("active", isActive);
+                btn.setAttribute("aria-selected", String(isActive));
+            });
+            document.querySelectorAll(".tab-panel").forEach((panel) => {
+                panel.classList.toggle("active", panel.id === `tab-${target}`);
+            });
+
+            const newUrl = target === "overview" ? window.location.pathname : `${window.location.pathname}?tab=${target}`;
+            if (window.history && window.history.replaceState) {
+                window.history.replaceState(null, "", newUrl);
+            }
+
+            if (target === "overview") {
+                requestAnimationFrame(() => renderCharts());
+            }
+        }
+
+        function cssVar(name) {
+            return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        }
+
+        function applyTheme(themeName) {
+            const theme = themeName || "midnight";
+            document.documentElement.dataset.theme = theme;
+            const sel = document.getElementById("theme-select");
+            if (sel && sel.value !== theme) sel.value = theme;
+            try {
+                localStorage.setItem("bmob_theme", theme);
+            } catch (_) {}
+            renderCharts();
+        }
+
+        function renderCharts() {
+            const overviewPanel = document.getElementById("tab-overview");
+            if (!overviewPanel || !overviewPanel.classList.contains("active")) return;
+
+            const textColor = cssVar("--text") || "#e2e8f0";
+            const gridColor = cssVar("--border") || "#334155";
+            const accentColor = cssVar("--accent") || "#38bdf8";
+            const greenColor = cssVar("--green") || "#34d399";
+            const tealColor = cssVar("--teal") || "#2dd4bf";
+            const redColor = cssVar("--red") || "#f87171";
+            const amberColor = cssVar("--amber") || "#fbbf24";
+            const purpleColor = cssVar("--purple") || "#a78bfa";
+
+            const baseLayout = {
+                paper_bgcolor: "rgba(0,0,0,0)",
+                plot_bgcolor: "rgba(0,0,0,0)",
+                font: { color: textColor, family: "-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" },
+                margin: { t: 16, r: 16, b: 40, l: 56 },
+                xaxis: { gridcolor: gridColor },
+                yaxis: { gridcolor: gridColor, tickprefix: "$" }
+            };
+
+            if (catData.categories.length > 0) {
+                Plotly.react("chart-categories", [{
+                    x: catData.categories,
+                    y: catData.amounts,
+                    type: "bar",
+                    marker: { color: accentColor }
+                }], baseLayout, { responsive: true, displayModeBar: false });
+            } else {
+                document.getElementById("chart-categories").innerHTML = '<div class="empty">Add an expense to see category totals.</div>';
+            }
+
+            const barColors = [greenColor, tealColor, redColor, overviewData.values[3] >= 0 ? accentColor : amberColor];
+            Plotly.react("chart-overview", [{
+                x: overviewData.labels,
+                y: overviewData.values,
+                type: "bar",
+                marker: { color: barColors }
+            }], baseLayout, { responsive: true, displayModeBar: false });
+
+            if (mileageData.weeks.length > 0) {
+                const mileageLayout = {
+                    ...baseLayout,
+                    barmode: "stack",
+                    margin: { t: 24, r: 16, b: 68, l: 58 },
+                    xaxis: {
+                        gridcolor: gridColor,
+                        type: "category",
+                        tickangle: -45,
+                        tickfont: { size: 12 },
+                        automargin: true
+                    },
+                    yaxis: { gridcolor: gridColor, ticksuffix: " mi" },
+                    legend: { orientation: "h", y: 1.12, x: 0 }
+                };
+                Plotly.react("chart-mileage", [
+                    {
+                        name: "Business Miles",
+                        x: mileageData.weeks,
+                        y: mileageData.business_miles,
+                        type: "bar",
+                        marker: { color: purpleColor }
+                    },
+                    {
+                        name: "Commute Miles",
+                        x: mileageData.weeks,
+                        y: mileageData.commute_miles,
+                        type: "bar",
+                        marker: { color: amberColor }
+                    }
+                ], mileageLayout, { responsive: true, displayModeBar: false });
+            } else {
+                document.getElementById("chart-mileage").innerHTML = '<div class="empty">Log your first weekly mileage entry to see the weekly trend.</div>';
+            }
+        }
+
         function toggleCustomCategory(val) {
             const wrap = document.getElementById("custom-cat-wrap");
             const input = document.getElementById("custom-cat");
@@ -990,8 +1453,6 @@
             const rounded = Math.round(val * 100) / 100;
             return rounded.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
         }
-
-        const irsMileageRates = {{ irs_mileage_rates_json | safe }};
 
         function getIrsRateForDate(dateStr) {
             for (const [effectiveFrom, rate] of irsMileageRates) {
@@ -1109,7 +1570,7 @@
             const totalEl = document.getElementById("mil-filter-total");
             const emptyEl = document.getElementById("no-mil-matches");
             if (countEl) countEl.textContent = `Showing ${visibleCount} of ${rows.length} week${rows.length === 1 ? "" : "s"}`;
-            if (totalEl) totalEl.textContent = `Business: ${formatMilesJS(businessMiles)} mi (${formatMilesJS(totalMiles)} total) · Est. IRS Deduction: ${formatMoney(deductionTotal)}`;
+            if (totalEl) totalEl.textContent = `Business: ${formatMilesJS(businessMiles)} mi (${formatMilesJS(totalMiles)} total) · Est. IRS: ${formatMoney(deductionTotal)}`;
             if (emptyEl) emptyEl.classList.toggle("hidden", visibleCount > 0);
         }
 
@@ -1228,6 +1689,15 @@
             if (btn) btn.setAttribute("aria-expanded", "false");
         }
 
+        function openRestoreModal() {
+            closeMenu();
+            document.getElementById("restore-modal").classList.remove("hidden");
+        }
+
+        function closeRestoreModal() {
+            document.getElementById("restore-modal").classList.add("hidden");
+        }
+
         function openClearModal() {
             closeMenu();
             document.getElementById("clear-modal").classList.remove("hidden");
@@ -1244,72 +1714,17 @@
             }
         });
 
-        const catData = {{ cat_chart_json | safe }};
-        const overviewData = {{ overview_chart_json | safe }};
-        const mileageData = {{ mileage_chart_json | safe }};
-
-        const baseLayout = {
-            paper_bgcolor: "rgba(0,0,0,0)",
-            plot_bgcolor: "rgba(0,0,0,0)",
-            font: { color: "#e2e8f0", family: "-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" },
-            margin: { t: 16, r: 16, b: 40, l: 52 },
-            xaxis: { gridcolor: "#334155" },
-            yaxis: { gridcolor: "#334155", tickprefix: "$" }
-        };
-
-        if (catData.categories.length > 0) {
-            Plotly.newPlot("chart-categories", [{
-                x: catData.categories,
-                y: catData.amounts,
-                type: "bar",
-                marker: { color: "#38bdf8", borderRadius: 6 }
-            }], baseLayout, { responsive: true, displayModeBar: false });
-        } else {
-            document.getElementById("chart-categories").innerHTML = '<div class="empty">Add an expense to see category totals.</div>';
-        }
-
-        const barColors = ["#34d399", "#2dd4bf", "#f87171", overviewData.values[3] >= 0 ? "#38bdf8" : "#fbbf24"];
-        Plotly.newPlot("chart-overview", [{
-            x: overviewData.labels,
-            y: overviewData.values,
-            type: "bar",
-            marker: { color: barColors }
-        }], baseLayout, { responsive: true, displayModeBar: false });
-
-        if (mileageData.weeks.length > 0) {
-            const mileageLayout = {
-                ...baseLayout,
-                barmode: "stack",
-                margin: { t: 24, r: 16, b: 68, l: 58 },
-                xaxis: {
-                    gridcolor: "#334155",
-                    type: "category",
-                    tickangle: -45,
-                    tickfont: { size: 12 },
-                    automargin: true
-                },
-                yaxis: { gridcolor: "#334155", ticksuffix: " mi" },
-                legend: { orientation: "h", y: 1.12, x: 0 }
-            };
-            Plotly.newPlot("chart-mileage", [
-                {
-                    name: "Business Miles",
-                    x: mileageData.weeks,
-                    y: mileageData.business_miles,
-                    type: "bar",
-                    marker: { color: "#a78bfa" }
-                },
-                {
-                    name: "Commute Miles",
-                    x: mileageData.weeks,
-                    y: mileageData.commute_miles,
-                    type: "bar",
-                    marker: { color: "#fbbf24" }
-                }
-            ], mileageLayout, { responsive: true, displayModeBar: false });
-        } else {
-            document.getElementById("chart-mileage").innerHTML = '<div class="empty">Log your first weekly mileage entry to see the weekly trend.</div>';
-        }
+        // Initialize theme selector & charts
+        (function init() {
+            let saved = "midnight";
+            try {
+                saved = localStorage.getItem("bmob_theme") || "midnight";
+            } catch (_) {}
+            const sel = document.getElementById("theme-select");
+            if (sel) sel.value = saved;
+            document.documentElement.dataset.theme = saved;
+            renderCharts();
+        })();
     </script>
 </body>
 </html>

@@ -45,11 +45,13 @@ from src.data_manager import (
     load_imported_income,
     load_manual_income,
     load_mileage,
+    restore_backup_zip,
     save_receipt_file,
 )
 
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "5050"))
+VALID_TABS = ("overview", "income", "mileage", "expenses")
 
 app = Flask(
     __name__,
@@ -89,6 +91,13 @@ def most_recent_sunday() -> str:
     today = datetime.now().date()
     days_since_sunday = (today.weekday() + 1) % 7
     return (today - timedelta(days=days_since_sunday)).strftime("%Y-%m-%d")
+
+
+def _redirect_tab(default_tab: str = "overview"):
+    tab = (request.form.get("active_tab") or request.args.get("tab") or default_tab).strip().lower()
+    if tab not in VALID_TABS or tab == "overview":
+        return redirect(url_for("dashboard"))
+    return redirect(url_for("dashboard", tab=tab))
 
 
 app.jinja_env.filters["currency"] = format_currency
@@ -258,8 +267,16 @@ def dashboard():
     else:
         mileage_chart_data = {"weeks": [], "business_miles": [], "commute_miles": [], "total_miles": []}
 
+    active_tab = request.args.get("tab", "overview").strip().lower()
+    if active_tab not in VALID_TABS:
+        active_tab = "overview"
+
+    top_expense_category = cat_chart_data["categories"][0] if cat_chart_data["categories"] else None
+    top_expense_amount = cat_chart_data["amounts"][0] if cat_chart_data["amounts"] else 0.0
+
     return render_template(
         "dashboard.html",
+        active_tab=active_tab,
         today=datetime.now().strftime("%Y-%m-%d"),
         default_sunday=most_recent_sunday(),
         latest_odometer=latest_odometer,
@@ -267,6 +284,8 @@ def dashboard():
         spark_total=spark_total,
         manual_income_total=manual_income_total,
         total_expenses=total_expenses,
+        top_expense_category=top_expense_category,
+        top_expense_amount=top_expense_amount,
         net_profit=net_profit,
         profit_margin=profit_margin,
         total_miles=total_miles,
@@ -306,11 +325,11 @@ def handle_add_expense():
             raise ValueError("Amount must be greater than zero.")
     except ValueError:
         flash("Please enter a valid positive amount for the expense.", "error")
-        return redirect(url_for("dashboard"))
+        return _redirect_tab("expenses")
 
     if not category or not description:
         flash("Category and description are required.", "error")
-        return redirect(url_for("dashboard"))
+        return _redirect_tab("expenses")
 
     receipt_file = request.files.get("receipt")
     receipt_filename = save_receipt_file(receipt_file) if receipt_file and receipt_file.filename else ""
@@ -323,7 +342,7 @@ def handle_add_expense():
         receipt_filename=receipt_filename,
     )
     flash(f"Added expense: {category} — {format_currency(amount)}", "success")
-    return redirect(url_for("dashboard"))
+    return _redirect_tab("expenses")
 
 
 @app.route("/add-income", methods=["POST"])
@@ -338,11 +357,11 @@ def handle_add_income():
             raise ValueError("Amount must be greater than zero.")
     except ValueError:
         flash("Please enter a valid positive amount for income.", "error")
-        return redirect(url_for("dashboard"))
+        return _redirect_tab("income")
 
     if not category or not description:
         flash("Category and description are required.", "error")
-        return redirect(url_for("dashboard"))
+        return _redirect_tab("income")
 
     add_income(
         category=category,
@@ -351,7 +370,7 @@ def handle_add_income():
         date_str=date_str,
     )
     flash(f"Added income: {category} — {format_currency(amount)}", "success")
-    return redirect(url_for("dashboard"))
+    return _redirect_tab("income")
 
 
 @app.route("/delete-expense/<int:row_id>", methods=["POST"])
@@ -360,7 +379,7 @@ def handle_delete_expense(row_id: int):
         flash("Expense removed.", "success")
     else:
         flash("Could not find that expense.", "error")
-    return redirect(url_for("dashboard"))
+    return _redirect_tab("expenses")
 
 
 @app.route("/delete-income/<int:row_id>", methods=["POST"])
@@ -369,7 +388,7 @@ def handle_delete_income(row_id: int):
         flash("Income entry removed.", "success")
     else:
         flash("Could not find that income entry.", "error")
-    return redirect(url_for("dashboard"))
+    return _redirect_tab("income")
 
 
 @app.route("/add-mileage", methods=["POST"])
@@ -387,28 +406,28 @@ def handle_add_mileage():
         raw_end = request.form.get("odometer_end", "").strip()
         if not re.fullmatch(r"\d+", raw_start) or not re.fullmatch(r"\d+", raw_end):
             flash("Starting and ending odometer readings must be whole numbers (no decimals).", "error")
-            return redirect(url_for("dashboard"))
+            return _redirect_tab("mileage")
         odometer_start = int(raw_start)
         odometer_end = int(raw_end)
         if odometer_end <= odometer_start:
             flash("Ending odometer must be greater than starting odometer.", "error")
-            return redirect(url_for("dashboard"))
+            return _redirect_tab("mileage")
         total_miles = odometer_end - odometer_start
     else:
         raw_miles = request.form.get("total_miles", "").strip()
         if not re.fullmatch(r"\d+", raw_miles) or int(raw_miles) <= 0:
             flash("Total miles must be a positive whole number (no decimals).", "error")
-            return redirect(url_for("dashboard"))
+            return _redirect_tab("mileage")
         total_miles = int(raw_miles)
 
     if not re.fullmatch(r"\d+", raw_commute_pct):
         flash("Please select a valid commute percentage in 5% increments.", "error")
-        return redirect(url_for("dashboard"))
+        return _redirect_tab("mileage")
 
     commute_pct = int(raw_commute_pct)
     if commute_pct < 0 or commute_pct > 100 or commute_pct % 5 != 0:
         flash("Commute percentage must be between 0% and 100% in 5% increments.", "error")
-        return redirect(url_for("dashboard"))
+        return _redirect_tab("mileage")
 
     entry = add_mileage(
         week_ending=week_ending,
@@ -424,11 +443,11 @@ def handle_add_mileage():
         else ""
     )
     flash(
-        f"Logged {total_miles:,} miles{odo_note} for week ending {week_ending} "
+        f"Logged {total_miles:,} miles{odo_note} for week ending {format_us_date(week_ending)} "
         f"({commute_pct}% commute → {format_miles(entry['business_miles'])} business mi).",
         "success",
     )
-    return redirect(url_for("dashboard"))
+    return _redirect_tab("mileage")
 
 
 @app.route("/delete-mileage/<int:row_id>", methods=["POST"])
@@ -437,7 +456,7 @@ def handle_delete_mileage(row_id: int):
         flash("Weekly mileage entry removed.", "success")
     else:
         flash("Could not find that mileage entry.", "error")
-    return redirect(url_for("dashboard"))
+    return _redirect_tab("mileage")
 
 
 @app.route("/upload-earnings", methods=["POST"])
@@ -445,7 +464,7 @@ def handle_upload_earnings():
     file = request.files.get("earnings_file")
     if not file or not file.filename.lower().endswith(".xlsx"):
         flash("Please choose a valid Spark .xlsx earnings export.", "error")
-        return redirect(url_for("dashboard"))
+        return _redirect_tab("income")
 
     try:
         added, dups = import_spark_excel(file)
@@ -458,7 +477,7 @@ def handle_upload_earnings():
             flash("No valid transactions found in that Excel file.", "error")
     except Exception as exc:
         flash(f"Could not import Excel file: {exc}", "error")
-    return redirect(url_for("dashboard"))
+    return _redirect_tab("income")
 
 
 @app.route("/export-expenses", methods=["GET"])
@@ -599,6 +618,25 @@ def backup_data():
     )
 
 
+@app.route("/restore-backup", methods=["POST"])
+def handle_restore_backup():
+    file = request.files.get("backup_zip")
+    if not file or not file.filename.lower().endswith(".zip"):
+        flash("Please select a valid Be My Own Boss .zip backup file.", "error")
+        return _redirect_tab("overview")
+
+    try:
+        data_count, receipt_count, safety_name = restore_backup_zip(file)
+        flash(
+            f"Restored {data_count} data file(s) and {receipt_count} receipt(s). "
+            f"Previous data backed up to backups/{safety_name}.",
+            "success",
+        )
+    except Exception as exc:
+        flash(f"Could not restore backup: {exc}", "error")
+    return _redirect_tab("overview")
+
+
 @app.route("/clear-all-data", methods=["POST"])
 def handle_clear_all_data():
     clear_receipts = request.form.get("clear_receipts") == "on"
@@ -608,7 +646,7 @@ def handle_clear_all_data():
         f"All data cleared{receipt_note}. Safety backup saved to backups/{backup_name}.",
         "success",
     )
-    return redirect(url_for("dashboard"))
+    return _redirect_tab("overview")
 
 
 @app.route("/receipts/<path:filename>")

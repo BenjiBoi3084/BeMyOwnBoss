@@ -451,3 +451,75 @@ def clear_all_data(clear_receipts: bool = False) -> str:
                 os.remove(full_path)
 
     return backup_name
+
+
+ALLOWED_BACKUP_DATA_FILES = {
+    os.path.basename(EXPENSES_CSV): EXPENSES_CSV,
+    os.path.basename(INCOME_CSV): INCOME_CSV,
+    os.path.basename(IMPORTED_INCOME_CSV): IMPORTED_INCOME_CSV,
+    os.path.basename(MILEAGE_CSV): MILEAGE_CSV,
+    os.path.basename(UPLOADED_EARNINGS_FILE): UPLOADED_EARNINGS_FILE,
+}
+
+
+def restore_backup_zip(file_storage) -> tuple[int, int, str]:
+    """Safely restore data CSVs, Spark Excel export, and receipts from a backup .zip.
+
+    Automatically saves a pre-restore safety backup first.
+    Returns (data_files_restored, receipts_restored, safety_backup_filename).
+    """
+    _ensure_dirs()
+    raw_bytes = file_storage.read()
+    buf = io.BytesIO(raw_bytes)
+
+    try:
+        zf = zipfile.ZipFile(buf, "r")
+    except zipfile.BadZipFile as exc:
+        raise ValueError("The uploaded file is not a valid .zip archive.") from exc
+
+    with zf:
+        data_members: list[tuple[zipfile.ZipInfo, str]] = []
+        receipt_members: list[tuple[zipfile.ZipInfo, str]] = []
+
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            norm = info.filename.replace("\\", "/").lstrip("/")
+            if not norm or norm.startswith("__MACOSX/"):
+                continue
+            parts = norm.split("/")
+            base = parts[-1]
+            if not base or base in (".", "..", ".DS_Store", "Thumbs.db"):
+                continue
+
+            if len(parts) == 2 and parts[0].lower() == "data" and base in ALLOWED_BACKUP_DATA_FILES:
+                data_members.append((info, ALLOWED_BACKUP_DATA_FILES[base]))
+            elif len(parts) == 2 and parts[0].lower() == "receipts":
+                safe_base = os.path.basename(base)
+                if safe_base and safe_base not in (".", ".."):
+                    receipt_members.append((info, os.path.join(RECEIPTS_DIR, safe_base)))
+
+        if not data_members and not receipt_members:
+            raise ValueError(
+                "No Be My Own Boss data or receipt files were found inside that .zip backup."
+            )
+
+        _, safety_backup = create_backup_zip(
+            save_copy=True, prefix="BeMyOwnBoss_PreRestore_SafetyBackup"
+        )
+
+        # Reset current data files before writing backup contents so stale files don't mix in
+        if data_members:
+            for path in ALLOWED_BACKUP_DATA_FILES.values():
+                if os.path.exists(path):
+                    os.remove(path)
+
+        for info, dest_path in data_members:
+            with zf.open(info, "r") as src, open(dest_path, "wb") as dst:
+                dst.write(src.read())
+
+        for info, dest_path in receipt_members:
+            with zf.open(info, "r") as src, open(dest_path, "wb") as dst:
+                dst.write(src.read())
+
+    return len(data_members), len(receipt_members), safety_backup
