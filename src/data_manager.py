@@ -102,7 +102,7 @@ def load_expenses() -> pd.DataFrame:
             if col not in df.columns:
                 df[col] = ""
         df["amount"] = pd.to_numeric(df["amount"], errors="coerce").fillna(0.0)
-        df["receipt_filename"] = df["receipt_filename"].fillna("").astype(str)
+        df["receipt_filename"] = df["receipt_filename"].astype(object).fillna("").astype(str)
         return df[EXPENSE_COLUMNS]
     return pd.DataFrame(columns=EXPENSE_COLUMNS)
 
@@ -321,14 +321,14 @@ def load_mileage() -> pd.DataFrame:
         for col in MILEAGE_COLUMNS:
             if col not in df.columns:
                 df[col] = ""
-        df["week_ending"] = df["week_ending"].fillna("").astype(str)
+        df["week_ending"] = df["week_ending"].astype(object).fillna("").astype(str)
         df["odometer_start"] = df["odometer_start"].apply(_clean_opt_int)
         df["odometer_end"] = df["odometer_end"].apply(_clean_opt_int)
         df["total_miles"] = pd.to_numeric(df["total_miles"], errors="coerce").fillna(0).round().astype(int)
         df["commute_pct"] = pd.to_numeric(df["commute_pct"], errors="coerce").fillna(0).round().astype(int)
         df["commute_miles"] = (df["total_miles"] * (df["commute_pct"] / 100.0)).round(2)
         df["business_miles"] = (df["total_miles"] - df["commute_miles"]).round(2)
-        df["notes"] = df["notes"].fillna("").astype(str)
+        df["notes"] = df["notes"].astype(object).fillna("").astype(str)
         return df[MILEAGE_COLUMNS]
     return pd.DataFrame(columns=MILEAGE_COLUMNS)
 
@@ -538,9 +538,9 @@ def load_daily_hours() -> pd.DataFrame:
         for col in DAILY_HOURS_COLUMNS:
             if col not in df.columns:
                 df[col] = ""
-        df["date"] = df["date"].fillna("").astype(str).str.strip()
+        df["date"] = df["date"].astype(object).fillna("").astype(str).str.strip()
         df["hours"] = pd.to_numeric(df["hours"], errors="coerce").fillna(0.0).round(2)
-        df["source"] = df["source"].fillna("manual").astype(str).str.strip()
+        df["source"] = df["source"].astype(object).fillna("manual").astype(str).str.strip()
         df = df[df["date"] != ""].drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
         return df[DAILY_HOURS_COLUMNS]
     return pd.DataFrame(columns=DAILY_HOURS_COLUMNS)
@@ -619,7 +619,7 @@ def load_imported_income() -> tuple[pd.DataFrame, str | None]:
                 df[col] = ""
         df["amount"] = pd.to_numeric(df["amount"], errors="coerce").fillna(0.0)
         for col in ("row_key", "date", "category", "description", "trip_id", "source_file"):
-            df[col] = df[col].fillna("").astype(str)
+            df[col] = df[col].astype(object).fillna("").astype(str)
         sources = [s for s in df["source_file"].unique().tolist() if s]
         label = f"{len(sources)} import file(s)" if len(sources) > 1 else (sources[0] if sources else None)
         return df[IMPORTED_COLUMNS], label

@@ -3,9 +3,19 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
+if [ -x "/opt/homebrew/bin/python3.13" ]; then
+    PYTHON_BIN="/opt/homebrew/bin/python3.13"
+elif [ -x "/opt/homebrew/bin/python3" ]; then
+    PYTHON_BIN="/opt/homebrew/bin/python3"
+elif [ -x "/usr/local/bin/python3" ]; then
+    PYTHON_BIN="/usr/local/bin/python3"
+else
+    PYTHON_BIN="python3"
+fi
+
 if [ ! -x ".venv/bin/python" ]; then
-    echo "First-time setup: creating Python virtual environment..."
-    python3 -m venv .venv
+    echo "First-time setup: creating Python virtual environment with ${PYTHON_BIN}..."
+    "${PYTHON_BIN}" -m venv .venv
 fi
 
 if ! .venv/bin/python -c "import flask, pandas, openpyxl, plotly, PIL, rapidocr_onnxruntime, google.genai" >/dev/null 2>&1; then
