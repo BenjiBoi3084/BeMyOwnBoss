@@ -13,11 +13,13 @@ from src.receipt_scanner import (
     _guess_mime_type,
     is_daily_quota_error,
     is_rate_limit_error,
+    is_service_unavailable_error,
     scan_receipt,
 )
 
-RATE_LIMIT_RETRY_WAIT_SECONDS = 60
-RATE_LIMIT_MAX_RETRIES = 3
+RATE_LIMIT_RETRY_WAIT_SECONDS = 20
+RATE_LIMIT_MAX_RETRIES = 1
+TRANSIENT_RETRY_WAIT_SECONDS = 10
 
 
 class BulkReceiptManager:
@@ -307,10 +309,11 @@ class BulkReceiptManager:
             return None, "Gemini AI is selected, but no Gemini API key is configured. Add a key or switch to Local OCR."
 
         mime = _guess_mime_type(orig_name)
-        retries = 0
+        rate_retries = 0
+        transient_retries = 0
         while True:
             try:
-                # Call Gemini directly (fallback_to_ocr=False) so we can detect & handle 429 cleanly
+                # Call Gemini directly (fallback_to_ocr=False) so we control retries & live UI status
                 res = scan_receipt(
                     file_bytes,
                     orig_name,
@@ -321,48 +324,63 @@ class BulkReceiptManager:
                 )
                 return res, None
             except Exception as exc:
+                print(f"[BulkScan] Gemini error on {orig_name}: {exc}", flush=True)
                 if is_rate_limit_error(exc):
                     if is_daily_quota_error(exc):
                         if fallback_to_ocr and mime != "application/pdf":
                             fb = scan_receipt(file_bytes, orig_name, categories, api_key="", engine="local_ocr")
                             fb["warning"] = "Gemini daily quota reached; fell back to Local OCR."
+                            fb["_quota_exhausted"] = True
                             return fb, None
                         return (
                             None,
                             "Gemini daily quota reached — paused cleanly. Click Resume tomorrow or switch to Local OCR.",
                         )
-                    if retries < RATE_LIMIT_MAX_RETRIES:
-                        retries += 1
+                    if rate_retries < RATE_LIMIT_MAX_RETRIES:
+                        rate_retries += 1
                         with self._lock:
                             state = self._load_state_locked()
                             state["message"] = (
-                                f"Gemini rate limit hit on {orig_name} — waiting "
-                                f"{RATE_LIMIT_RETRY_WAIT_SECONDS}s before retry {retries}/{RATE_LIMIT_MAX_RETRIES}..."
+                                f"Gemini rate limit (429) on {orig_name} — waiting "
+                                f"{RATE_LIMIT_RETRY_WAIT_SECONDS}s before retry..."
                             )
                             self._save_state_locked()
                         if self._stop_event.wait(RATE_LIMIT_RETRY_WAIT_SECONDS):
                             return None, "Paused by user."
                         continue
-                    # Exhausted retries
                     if fallback_to_ocr and mime != "application/pdf":
                         fb = scan_receipt(file_bytes, orig_name, categories, api_key="", engine="local_ocr")
-                        fb["warning"] = "Gemini rate-limited after retries; fell back to Local OCR."
+                        fb["warning"] = "Gemini rate/quota limit hit; fell back to Local OCR."
+                        fb["_quota_exhausted"] = True
                         return fb, None
                     return (
                         None,
-                        "Gemini rate limit persisted after retries — paused cleanly. Click Resume later or enable Local OCR fallback.",
+                        "Gemini rate/quota limit reached — paused cleanly. Click Resume later or switch to Local OCR.",
                     )
 
-                # Non-rate-limit error (including timeout)
-                print(f"[BulkScan] Gemini error on {orig_name}: {exc}", flush=True)
+                if is_service_unavailable_error(exc) and transient_retries < 1:
+                    transient_retries += 1
+                    with self._lock:
+                        state = self._load_state_locked()
+                        state["message"] = (
+                            f"Gemini busy (503) on {orig_name} — waiting "
+                            f"{TRANSIENT_RETRY_WAIT_SECONDS}s before retry..."
+                        )
+                        self._save_state_locked()
+                    if self._stop_event.wait(TRANSIENT_RETRY_WAIT_SECONDS):
+                        return None, "Paused by user."
+                    continue
+
+                # Non-rate-limit error (including timeout or repeated 503)
                 if fallback_to_ocr and mime != "application/pdf":
                     fb = scan_receipt(file_bytes, orig_name, categories, api_key="", engine="local_ocr")
-                    fb["warning"] = f"Gemini timed out/failed ({exc}); fell back to Local OCR."
+                    fb["warning"] = f"Gemini unavailable ({exc}); fell back to Local OCR."
                     return fb, None
                 raise
 
     def _run_worker(self) -> None:
         first_gemini_call = True
+        consecutive_quota_hits = 0
         while not self._stop_event.is_set():
             with self._lock:
                 state = self._load_state_locked()
@@ -440,6 +458,17 @@ class BulkReceiptManager:
                     return
 
                 assert result is not None
+                if result.pop("_quota_exhausted", False):
+                    consecutive_quota_hits += 1
+                    if consecutive_quota_hits >= 2 and engine == "gemini" and fallback_to_ocr:
+                        with self._lock:
+                            state = self._load_state_locked()
+                            state["engine"] = "local_ocr"
+                            state["message"] = "Gemini free quota reached — continuing remaining receipts with Local OCR..."
+                            self._save_state_locked()
+                else:
+                    consecutive_quota_hits = 0
+
                 matches = dm.find_matching_unattached_expenses(
                     amount=result.get("amount"),
                     date_str=result.get("date", ""),
