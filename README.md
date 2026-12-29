@@ -50,13 +50,28 @@ This dashboard runs on Python (free from python.org).
 ## How to Use the Dashboard
 
 - **Navigation Tabs (`Overview`, `Income`, `Mileage`, `Expenses`):** Switch between a clean high-level **Overview** (summary KPIs + charts) and dedicated workspaces for managing **Income**, **Mileage**, and **Expenses**.
-- **Color Themes:** Use the **Theme** picker in the top right to switch between 6 built-in themes (*Midnight Slate*, *Emerald Forest*, *Sunset Amber*, *Royal Violet*, *Clean Light*, and *Ocean Breeze*) — your choice is saved automatically.
-- **Import Spark Earnings:** Open the **Income** tab, choose an `.xlsx` earnings report exported from the Spark Driver portal, and click **Import Spark .xlsx**. Uploading overlapping dates is safe — duplicates are skipped automatically.
+- **Color Themes:** Use the **Theme** picker in the top right to switch between 7 built-in themes (*Midnight Slate*, *Clean Dark*, *Emerald Forest*, *Sunset Amber*, *Royal Violet*, *Clean Light*, and *Ocean Breeze*) — your choice is saved automatically.
+- **Import Spark Earnings & Auto-Estimated Hours:** Open the **Income** tab, choose an `.xlsx` earnings report exported from the Spark Driver portal, and click **Import Spark .xlsx**. Duplicates are skipped automatically, and daily **Hours Worked** are auto-estimated from your Delivery timestamps (days with only Tips count as `0` hrs) — you can edit any day's hours right in the table (with individual **Save** or header **Save All** buttons), and Overview automatically tracks your Gross and Net Hourly Rate.
 - **Log Manual Income:** Add cash tips or other earnings anytime on the **Income** tab.
 - **Log Weekly Mileage (Sundays):** Open the **Mileage** tab, enter your end-of-week odometer reading (Start Odometer auto-fills after your first week!) or toggle to **Weekly Miles**, choose your commute percentage in 5% increments (defaults to 15%), and save. Estimated IRS standard mileage deductions are tracked separately from Net Profit so you can compare standard mileage vs. actual vehicle expenses at tax time.
-- **Log Expenses & Receipts:** Open the **Expenses** tab to log fuel, maintenance, equipment, insurance (or create your own category), and optionally attach a photo or PDF of your receipt.
+- **Log Expenses & Scan Receipts:** Open the **Expenses** tab to log fuel, maintenance, equipment, insurance (or create your own category). Attach a receipt photo or PDF and click **Scan Receipt to Autofill** to automatically fill in the Date, Amount, Description, and Category before saving!
 - **Export for Taxes (`.xlsx`):** Click **Export for Taxes (.xlsx)** to download a formatted Excel workbook with `All Expenses`, `Tax Summary`, and `Weekly Mileage` tabs.
-- **Backup, Restore & New Year Reset:** Click the `☰` menu in the top right to download a full `.zip` backup, **restore** a previous `.zip` backup (your current data is automatically backed up first), or clear data for a new tax year.
+- **Backup, Restore & New Year Reset:** Click the `☰` menu in the top right to download a full `.zip` backup, **restore** a previous `.zip` backup (your current data is automatically backed up first), configure **Receipt Scanner** settings, or clear data for a new tax year.
+
+---
+
+## Optional: Upgrade Receipt Scanning with a Free Gemini API Key
+
+Receipt scanning works **right out of the box for free and offline** using Local OCR — no account or API key required!
+
+If you want even higher accuracy on faded, crumpled, or rotated receipts (plus **PDF receipt scanning**), you can optionally connect a free Google Gemini API key:
+
+1. Go to https://aistudio.google.com/apikey and sign in with your Google account.
+2. Click **Create API key** (choose or create a Google Cloud project if prompted).
+3. Copy your new key (it starts with `AIza...`).
+4. Open the **Be My Own Boss** dashboard in your browser, click **`☰` → Receipt Scanner**, paste your key, and click **Save API Key**.
+
+> **Security & Privacy:** Your API key is stored only on your own computer inside `data/settings.json` (which is ignored by Git and automatically excluded from `.zip` backups). You can remove it anytime from the same menu to switch back to offline Local OCR. *(Advanced users can also set a `GEMINI_API_KEY` environment variable instead.)*
 
 ---
 
@@ -74,9 +89,9 @@ All of your saved numbers and receipts live inside `data/`, `receipts/`, and `ba
 ---
 
 ## Features Overview
-- **Tabbed Dashboard & Themes**: Clean **Overview** summary plus dedicated **Income**, **Mileage**, and **Expenses** tabs, with 6 dark and light color schemes.
+- **Tabbed Dashboard & Themes**: Clean **Overview** summary plus dedicated **Income**, **Mileage**, and **Expenses** tabs, with 7 dark and light color schemes.
 - **Spark Earnings Import**: Automatic header detection, category normalization (`Delivery`, `Tips`, `Incentives`, `Other`), and SHA-1 deduplication across uploads.
-- **Expenses & Receipts**: Track business expenses with optional custom categories and local receipt storage.
+- **Expenses & Receipt Scanner**: Track business expenses with optional custom categories, local receipt storage, and autofill receipt scanning (free offline Local OCR by default + optional Gemini AI vision upgrade).
 - **Weekly Mileage Tracking**: Odometer or direct whole-mile entry, selectable commute percentage (`0%`–`100%` in `5%` increments), stacked Business vs. Commute trend chart, and date-aware IRS standard business mileage rates.
 - **Tax Export, Backup & Restore**: Multi-sheet Excel export, `.zip` backups, and one-click `.zip` restore with automatic pre-restore safety backups.
 
@@ -85,6 +100,7 @@ Settings live in `src/config.py` and support optional environment variables:
 - `HOST` (default: `127.0.0.1`)
 - `PORT` (default: `5050`)
 - `RECEIPTS_DIR` (default: `<project>/receipts`)
+- `GEMINI_API_KEY` (optional — enables Gemini AI receipt scanning instead of Local OCR)
 
 > **Privacy note:** `data/`, `receipts/`, and `backups/` are excluded in `.gitignore` so personal financial records stay local and are never committed to Git.
 

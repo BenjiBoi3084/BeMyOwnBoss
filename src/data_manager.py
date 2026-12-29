@@ -3,6 +3,7 @@ from __future__ import annotations
 import glob
 import hashlib
 import io
+import json
 import os
 import re
 import zipfile
@@ -11,6 +12,7 @@ import pandas as pd
 
 from src.config import (
     BACKUPS_DIR,
+    DAILY_HOURS_CSV,
     DATA_DIR,
     EXPENSES_CSV,
     IMPORTED_INCOME_CSV,
@@ -19,12 +21,14 @@ from src.config import (
     IRS_MILEAGE_RATES,
     MILEAGE_CSV,
     RECEIPTS_DIR,
+    SETTINGS_FILE,
     UPLOADED_EARNINGS_FILE,
 )
 
 EXPENSE_COLUMNS = ["date", "category", "description", "amount", "receipt_filename"]
 INCOME_COLUMNS = ["date", "category", "description", "amount"]
 IMPORTED_COLUMNS = ["row_key", "date", "category", "description", "trip_id", "amount", "source_file"]
+DAILY_HOURS_COLUMNS = ["date", "hours", "source"]
 MILEAGE_COLUMNS = [
     "week_ending",
     "odometer_start",
@@ -270,6 +274,43 @@ def delete_mileage(row_index: int) -> bool:
     return False
 
 
+def load_settings() -> dict:
+    _ensure_dirs()
+    if os.path.exists(SETTINGS_FILE):
+        try:
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+        except (OSError, ValueError):
+            pass
+    return {}
+
+
+def save_settings(updates: dict) -> dict:
+    _ensure_dirs()
+    data = load_settings()
+    data.update(updates)
+    with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    return data
+
+
+def get_gemini_api_key() -> tuple[str, str]:
+    """Return (api_key, source) where source is 'env', 'saved', or ''."""
+    env_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+    if env_key:
+        return env_key, "env"
+    saved_key = str(load_settings().get("gemini_api_key", "")).strip()
+    if saved_key:
+        return saved_key, "saved"
+    return "", ""
+
+
+def set_gemini_api_key(api_key: str) -> None:
+    save_settings({"gemini_api_key": api_key.strip()})
+
+
 def save_receipt_file(file_storage) -> str:
     if not file_storage or not file_storage.filename:
         return ""
@@ -279,7 +320,15 @@ def save_receipt_file(file_storage) -> str:
     return filename
 
 
-def _parse_spark_excel(path: str, source_name: str | None = None) -> pd.DataFrame:
+def _parse_spark_excel_with_hours(
+    path: str, source_name: str | None = None
+) -> tuple[pd.DataFrame, dict[str, float]]:
+    """Parse Spark Transactions sheet and estimate daily hours worked from Delivery timestamps.
+
+    Days with only Tips/Incentives (no Delivery trips) are estimated as 0.0 hours.
+    Consecutive Delivery trips separated by > 2.0 hours are split into separate shifts,
+    with a 0.5h pickup/drive allowance per shift, rounded to the nearest 0.25 hour.
+    """
     source_label = source_name or os.path.basename(path)
     preview = pd.read_excel(path, sheet_name="Transactions", header=None, nrows=25)
     header_row_index = None
@@ -300,7 +349,7 @@ def _parse_spark_excel(path: str, source_name: str | None = None) -> pd.DataFram
 
     amount_col = _pick_column(df, ["deposited", "amount", "total", "earnings", "net"])
     if not amount_col:
-        return pd.DataFrame(columns=IMPORTED_COLUMNS)
+        return pd.DataFrame(columns=IMPORTED_COLUMNS), {}
 
     date_col = _pick_column(df, ["transaction date", "date", "posted", "timestamp", "time"])
     type_col = _pick_column(df, ["transaction type", "type", "category", "payment type"])
@@ -311,9 +360,14 @@ def _parse_spark_excel(path: str, source_name: str | None = None) -> pd.DataFram
     df = df.dropna(subset=[amount_col]).reset_index(drop=True)
 
     rows = []
+    all_days: set[str] = set()
+    delivery_timestamps: dict[str, list[pd.Timestamp]] = {}
+
     for _, row in df.iterrows():
         amount = round(float(row[amount_col]), 2)
-        date_str = _normalize_date(row[date_col]) if date_col else ""
+        raw_date_val = row[date_col] if date_col else None
+        parsed_ts = pd.to_datetime(raw_date_val, errors="coerce") if date_col and pd.notna(raw_date_val) else pd.NaT
+        date_str = parsed_ts.strftime("%Y-%m-%d") if pd.notna(parsed_ts) else (_normalize_date(raw_date_val) if date_col else "")
         raw_type = "" if not type_col or pd.isna(row[type_col]) else str(row[type_col]).strip()
         raw_desc = "" if not desc_col or pd.isna(row[desc_col]) else str(row[desc_col]).strip()
         trip_id = "" if not trip_col or pd.isna(row[trip_col]) else str(row[trip_col]).strip()
@@ -321,6 +375,11 @@ def _parse_spark_excel(path: str, source_name: str | None = None) -> pd.DataFram
         category = _categorize_spark_row(raw_type, raw_desc)
         description = raw_desc or raw_type or ("Spark Trip" if trip_id else "Spark Deposit")
         row_key = _make_row_key(date_str, trip_id, category, description, amount)
+
+        if date_str:
+            all_days.add(date_str)
+            if category == "Delivery" and pd.notna(parsed_ts):
+                delivery_timestamps.setdefault(date_str, []).append(parsed_ts)
 
         rows.append(
             {
@@ -334,7 +393,107 @@ def _parse_spark_excel(path: str, source_name: str | None = None) -> pd.DataFram
             }
         )
 
-    return pd.DataFrame(rows, columns=IMPORTED_COLUMNS)
+    estimated_hours: dict[str, float] = {}
+    for day in sorted(all_days):
+        ts_list = sorted(set(delivery_timestamps.get(day, [])))
+        if not ts_list:
+            estimated_hours[day] = 0.0
+            continue
+        shifts: list[list[pd.Timestamp]] = [[ts_list[0]]]
+        for ts in ts_list[1:]:
+            gap_hrs = (ts - shifts[-1][-1]).total_seconds() / 3600.0
+            if gap_hrs > 2.0:
+                shifts.append([ts])
+            else:
+                shifts[-1].append(ts)
+        raw_hours = sum(((s[-1] - s[0]).total_seconds() / 3600.0) + 0.5 for s in shifts)
+        estimated_hours[day] = round(raw_hours * 4) / 4  # nearest 0.25 hr
+
+    return pd.DataFrame(rows, columns=IMPORTED_COLUMNS), estimated_hours
+
+
+def _parse_spark_excel(path: str, source_name: str | None = None) -> pd.DataFrame:
+    df, _ = _parse_spark_excel_with_hours(path, source_name=source_name)
+    return df
+
+
+def load_daily_hours() -> pd.DataFrame:
+    _ensure_dirs()
+    if os.path.exists(DAILY_HOURS_CSV):
+        df = pd.read_csv(DAILY_HOURS_CSV)
+        for col in DAILY_HOURS_COLUMNS:
+            if col not in df.columns:
+                df[col] = ""
+        df["date"] = df["date"].fillna("").astype(str).str.strip()
+        df["hours"] = pd.to_numeric(df["hours"], errors="coerce").fillna(0.0).round(2)
+        df["source"] = df["source"].fillna("manual").astype(str).str.strip()
+        df = df[df["date"] != ""].drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
+        return df[DAILY_HOURS_COLUMNS]
+    return pd.DataFrame(columns=DAILY_HOURS_COLUMNS)
+
+
+def get_daily_hours_map(df: pd.DataFrame | None = None) -> dict[str, dict]:
+    hours_df = load_daily_hours() if df is None else df
+    result: dict[str, dict] = {}
+    if not hours_df.empty:
+        for _, row in hours_df.iterrows():
+            result[str(row["date"])] = {
+                "hours": round(float(row["hours"]), 2),
+                "source": str(row["source"]) or "manual",
+            }
+    return result
+
+
+def set_daily_hours(date_str: str, hours: float, source: str = "manual") -> None:
+    bulk_set_daily_hours({date_str: hours}, source=source)
+
+
+def bulk_set_daily_hours(updates: dict[str, float], source: str = "manual") -> int:
+    """Upsert multiple date -> hours entries in a single write."""
+    if not updates:
+        return 0
+    _ensure_dirs()
+    df = load_daily_hours()
+    existing = get_daily_hours_map(df)
+    count = 0
+    for date_str, hours in updates.items():
+        clean_date = str(date_str).strip()
+        if not clean_date:
+            continue
+        existing[clean_date] = {
+            "hours": round(max(0.0, float(hours)), 2),
+            "source": source,
+        }
+        count += 1
+    if count > 0:
+        rows = [
+            {"date": day, "hours": info["hours"], "source": info["source"]}
+            for day, info in sorted(existing.items())
+        ]
+        pd.DataFrame(rows, columns=DAILY_HOURS_COLUMNS).to_csv(DAILY_HOURS_CSV, index=False)
+    return count
+
+
+def merge_auto_daily_hours(estimated: dict[str, float]) -> int:
+    """Save auto-estimated hours without overwriting manually edited dates."""
+    if not estimated:
+        return 0
+    _ensure_dirs()
+    df = load_daily_hours()
+    existing = get_daily_hours_map(df)
+    updated = 0
+    for day, hrs in estimated.items():
+        if day in existing and existing[day]["source"] == "manual":
+            continue
+        existing[day] = {"hours": round(max(0.0, float(hrs)), 2), "source": "auto"}
+        updated += 1
+    if updated > 0:
+        rows = [
+            {"date": day, "hours": info["hours"], "source": info["source"]}
+            for day, info in sorted(existing.items())
+        ]
+        pd.DataFrame(rows, columns=DAILY_HOURS_COLUMNS).to_csv(DAILY_HOURS_CSV, index=False)
+    return updated
 
 
 def load_imported_income() -> tuple[pd.DataFrame, str | None]:
@@ -356,10 +515,11 @@ def load_imported_income() -> tuple[pd.DataFrame, str | None]:
     if not seed_path:
         return pd.DataFrame(columns=IMPORTED_COLUMNS), None
     try:
-        seeded = _parse_spark_excel(seed_path, source_name=os.path.basename(seed_path))
+        seeded, est_hours = _parse_spark_excel_with_hours(seed_path, source_name=os.path.basename(seed_path))
         if not seeded.empty:
             seeded = seeded.drop_duplicates(subset=["row_key"]).reset_index(drop=True)
             seeded.to_csv(IMPORTED_INCOME_CSV, index=False)
+            merge_auto_daily_hours(est_hours)
         return seeded, os.path.basename(seed_path)
     except Exception:
         return pd.DataFrame(columns=IMPORTED_COLUMNS), None
@@ -368,13 +528,14 @@ def load_imported_income() -> tuple[pd.DataFrame, str | None]:
 def import_spark_excel(file_storage) -> tuple[int, int]:
     """Save uploaded Spark .xlsx, merge into imported_income.csv without duplicates.
 
-    Returns (added_count, duplicate_count).
+    Also auto-estimates daily hours worked from Delivery timestamps without
+    overwriting manually edited days. Returns (added_count, duplicate_count).
     """
     _ensure_dirs()
     source_name = os.path.basename(file_storage.filename or "spark_earnings.xlsx")
     file_storage.save(UPLOADED_EARNINGS_FILE)
 
-    new_df = _parse_spark_excel(UPLOADED_EARNINGS_FILE, source_name=source_name)
+    new_df, est_hours = _parse_spark_excel_with_hours(UPLOADED_EARNINGS_FILE, source_name=source_name)
     if new_df.empty:
         return 0, 0
 
@@ -390,6 +551,8 @@ def import_spark_excel(file_storage) -> tuple[int, int]:
     if added_count > 0:
         combined = pd.concat([existing_df, fresh_df], ignore_index=True)
         combined.to_csv(IMPORTED_INCOME_CSV, index=False)
+
+    merge_auto_daily_hours(est_hours)
 
     return added_count, dup_count
 
@@ -416,7 +579,7 @@ def create_backup_zip(save_copy: bool = True, prefix: str = "BeMyOwnBoss_Backup"
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for path in (EXPENSES_CSV, INCOME_CSV, IMPORTED_INCOME_CSV, MILEAGE_CSV, UPLOADED_EARNINGS_FILE):
+        for path in (EXPENSES_CSV, INCOME_CSV, IMPORTED_INCOME_CSV, DAILY_HOURS_CSV, MILEAGE_CSV, UPLOADED_EARNINGS_FILE):
             if os.path.exists(path):
                 zf.write(path, arcname=os.path.join("data", os.path.basename(path)))
 
@@ -440,7 +603,7 @@ def clear_all_data(clear_receipts: bool = False) -> str:
     """Save a safety backup first, then reset all data files for a fresh year."""
     _, backup_name = create_backup_zip(save_copy=True, prefix="BeMyOwnBoss_PreClear_SafetyBackup")
 
-    for path in (EXPENSES_CSV, INCOME_CSV, IMPORTED_INCOME_CSV, MILEAGE_CSV, UPLOADED_EARNINGS_FILE):
+    for path in (EXPENSES_CSV, INCOME_CSV, IMPORTED_INCOME_CSV, DAILY_HOURS_CSV, MILEAGE_CSV, UPLOADED_EARNINGS_FILE):
         if os.path.exists(path):
             os.remove(path)
 
@@ -457,6 +620,7 @@ ALLOWED_BACKUP_DATA_FILES = {
     os.path.basename(EXPENSES_CSV): EXPENSES_CSV,
     os.path.basename(INCOME_CSV): INCOME_CSV,
     os.path.basename(IMPORTED_INCOME_CSV): IMPORTED_INCOME_CSV,
+    os.path.basename(DAILY_HOURS_CSV): DAILY_HOURS_CSV,
     os.path.basename(MILEAGE_CSV): MILEAGE_CSV,
     os.path.basename(UPLOADED_EARNINGS_FILE): UPLOADED_EARNINGS_FILE,
 }

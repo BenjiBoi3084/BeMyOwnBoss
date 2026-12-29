@@ -34,6 +34,24 @@
             --flash-error-text: #fecaca;
             --radius: 14px;
         }
+        [data-theme="clean-dark"] {
+            --bg: #0a0a0c;
+            --surface: #141417;
+            --surface-alt: #1f1f24;
+            --border: #2c2c33;
+            --text: #f4f4f5;
+            --muted: #a1a1aa;
+            --accent: #e4e4e7;
+            --green: #34d399;
+            --teal: #2dd4bf;
+            --red: #f87171;
+            --amber: #fbbf24;
+            --purple: #a78bfa;
+            --btn-ink: #09090b;
+            --shadow: rgba(0, 0, 0, 0.4);
+            --flash-success-text: #a7f3d0;
+            --flash-error-text: #fecaca;
+        }
         [data-theme="emerald"] {
             --bg: #071510;
             --surface: #0f241c;
@@ -263,6 +281,12 @@
         .kpi-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 16px;
+            margin-bottom: 22px;
+        }
+        .kpi-grid-3 {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
             gap: 16px;
             margin-bottom: 22px;
         }
@@ -537,6 +561,144 @@
             font-size: 0.82rem;
             color: var(--muted);
         }
+        .hours-form {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: nowrap;
+        }
+        .hours-input {
+            width: 68px;
+            padding: 4px 6px;
+            font-size: 0.82rem;
+            border-radius: 6px;
+            text-align: right;
+        }
+        .hours-input.dirty {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 1px var(--accent);
+        }
+        .hours-th {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: nowrap;
+        }
+        .btn-save-all {
+            background: var(--surface-alt);
+            color: var(--text);
+            border: 1px solid var(--border);
+            padding: 3px 9px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: none;
+            letter-spacing: 0;
+            border-radius: 6px;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+        }
+        .btn-save-all:hover {
+            border-color: var(--accent);
+            color: var(--accent);
+        }
+        .btn-save-all.has-changes {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: var(--btn-ink);
+        }
+        .btn-save-inline {
+            background: var(--surface-alt);
+            color: var(--text);
+            border: 1px solid var(--border);
+            padding: 4px 8px;
+            font-size: 0.76rem;
+            font-weight: 600;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+        .btn-save-inline:hover {
+            border-color: var(--accent);
+            color: var(--accent);
+        }
+        .hours-tag {
+            font-size: 0.7rem;
+            color: var(--muted);
+            background: var(--surface-alt);
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            padding: 1px 6px;
+            white-space: nowrap;
+        }
+        .scan-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 6px;
+        }
+        .btn-scan {
+            background: var(--surface-alt);
+            color: var(--text);
+            border: 1px solid var(--accent);
+            border-radius: 8px;
+            padding: 7px 12px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+            flex: 1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+        .btn-scan:hover:not(:disabled) {
+            background: var(--accent);
+            color: var(--btn-ink);
+        }
+        .btn-scan:disabled {
+            opacity: 0.6;
+            cursor: wait;
+        }
+        .scan-status {
+            font-size: 0.8rem;
+            border-radius: 8px;
+            padding: 7px 10px;
+            margin-top: 6px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            color: var(--muted);
+        }
+        .scan-status.ok {
+            border-color: var(--green);
+            color: var(--green);
+        }
+        .scan-status.warn {
+            border-color: var(--amber);
+            color: var(--amber);
+        }
+        .scan-status.err {
+            border-color: var(--red);
+            color: var(--red);
+        }
+        .autofilled {
+            border-color: var(--green) !important;
+            box-shadow: 0 0 0 1px var(--green);
+        }
+        .menu-pill {
+            margin-left: auto;
+            font-size: 0.7rem;
+            font-weight: 700;
+            padding: 2px 7px;
+            border-radius: 999px;
+            background: var(--surface-alt);
+            color: var(--muted);
+            border: 1px solid var(--border);
+        }
+        .menu-pill.ai {
+            color: var(--green);
+            border-color: var(--green);
+        }
         .receipt-link {
             color: var(--accent);
             text-decoration: none;
@@ -691,6 +853,7 @@
                     <label for="theme-select">Theme</label>
                     <select id="theme-select" aria-label="Color theme" onchange="applyTheme(this.value)">
                         <option value="midnight">Midnight Slate</option>
+                        <option value="clean-dark">Clean Dark</option>
                         <option value="emerald">Emerald Forest</option>
                         <option value="sunset">Sunset Amber</option>
                         <option value="violet">Royal Violet</option>
@@ -704,6 +867,10 @@
                         <a href="{{ url_for('export_expenses') }}" class="menu-item" onclick="closeMenu()">&#128202; Export for Taxes (.xlsx)</a>
                         <a href="{{ url_for('backup_data') }}" class="menu-item" onclick="closeMenu()">&#128190; Backup All Data (.zip)</a>
                         <button type="button" class="menu-item" onclick="openRestoreModal()">&#128229; Restore Backup (.zip)</button>
+                        <button type="button" class="menu-item" onclick="openScannerModal()">
+                            &#128247; Receipt Scanner
+                            <span class="menu-pill {{ 'ai' if gemini_configured else '' }}">{{ 'Gemini AI' if gemini_configured else 'Local OCR' }}</span>
+                        </button>
                         <div class="menu-divider"></div>
                         <button type="button" class="menu-item danger" onclick="openClearModal()">&#128465; Clear All Data (New Year)</button>
                     </div>
@@ -726,6 +893,55 @@
                 Expenses <span class="tab-count">{{ expenses_rows | length }}</span>
             </button>
         </nav>
+
+        <!-- Receipt Scanner (Gemini API Key) Modal -->
+        <div class="modal-backdrop hidden" id="scanner-modal" onclick="if (event.target === this) closeScannerModal()">
+            <div class="modal-card">
+                <h3>Receipt Scanner Settings</h3>
+                <p>
+                    Receipt scanning works offline for free with <strong>Local OCR</strong>. Optionally add a free
+                    <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="receipt-link">Google AI Studio Gemini API key</a>
+                    for higher accuracy on faded/crumpled receipts and PDF support.
+                </p>
+                {% if gemini_key_source == 'env' %}
+                    <div class="scan-status ok" style="margin-bottom: 14px;">
+                        Gemini AI is active via your <code>GEMINI_API_KEY</code> environment variable.
+                    </div>
+                {% elif gemini_key_source == 'saved' %}
+                    <div class="scan-status ok" style="margin-bottom: 14px;">
+                        Gemini AI is enabled (saved locally in <code>data/settings.json</code>).
+                    </div>
+                {% else %}
+                    <div class="scan-status" style="margin-bottom: 14px;">
+                        Currently using free <strong>Local OCR</strong> (no API key set).
+                    </div>
+                {% endif %}
+
+                <form action="{{ url_for('handle_gemini_key_settings') }}" method="POST">
+                    <input type="hidden" name="active_tab" value="expenses">
+                    <input type="hidden" name="action" value="save">
+                    <div class="form-group">
+                        <label for="gemini-key-input">{{ 'Replace Saved Gemini API Key' if gemini_key_source == 'saved' else 'Gemini API Key' }}</label>
+                        <input id="gemini-key-input" type="password" name="gemini_api_key" placeholder="AIza..." autocomplete="off" required>
+                    </div>
+                    <p style="font-size: 0.78rem; margin-top: 8px;">
+                        Saved only on your computer in <code>data/settings.json</code> (ignored by Git and excluded from backup zips).
+                    </p>
+                    <div class="modal-actions">
+                        <button type="button" class="btn-clear" onclick="closeScannerModal()">Cancel</button>
+                        <button type="submit" class="btn btn-secondary">Save API Key</button>
+                    </div>
+                </form>
+
+                {% if gemini_key_source == 'saved' %}
+                    <form action="{{ url_for('handle_gemini_key_settings') }}" method="POST" style="margin-top: 10px; text-align: right;">
+                        <input type="hidden" name="active_tab" value="expenses">
+                        <input type="hidden" name="action" value="clear">
+                        <button type="submit" class="btn-delete">Remove Saved Key (Switch to Local OCR)</button>
+                    </form>
+                {% endif %}
+            </div>
+        </div>
 
         <!-- Restore Backup Confirmation Modal -->
         <div class="modal-backdrop hidden" id="restore-modal" onclick="if (event.target === this) closeRestoreModal()">
@@ -775,7 +991,7 @@
 
         <!-- ==================== TAB 1: OVERVIEW ==================== -->
         <div id="tab-overview" class="tab-panel {{ 'active' if active_tab == 'overview' else '' }}">
-            <section class="kpi-grid">
+            <section class="kpi-grid-3">
                 <div class="card">
                     <div class="kpi-label">Total Earnings</div>
                     <div class="kpi-value positive">{{ total_earnings | currency }}</div>
@@ -795,6 +1011,23 @@
                     <div class="kpi-label">Profit Margin</div>
                     <div class="kpi-value accent">{{ "%.1f" | format(profit_margin) }}%</div>
                     <div class="kpi-sub">Share of earnings kept</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Net Hourly Rate</div>
+                    <div class="kpi-value {{ 'positive' if net_hourly >= 0 else 'negative' }}">
+                        {% if total_hours > 0 %}
+                            {{ net_hourly | currency }}/hr
+                        {% else %}
+                            —
+                        {% endif %}
+                    </div>
+                    <div class="kpi-sub">
+                        {% if total_hours > 0 %}
+                            Gross: {{ gross_hourly | currency }}/hr &middot; {{ total_hours | hours }} hrs
+                        {% else %}
+                            Import Spark .xlsx or edit daily hours in Income
+                        {% endif %}
+                    </div>
                 </div>
                 <div class="card" title="Tracked separately from Net Profit so you can compare the IRS standard mileage deduction against actual vehicle expenses at tax time.">
                     <div class="kpi-label">Business Miles</div>
@@ -851,6 +1084,17 @@
                     <div class="kpi-value accent">{{ manual_income_total | currency }}</div>
                     <div class="kpi-sub">{{ income_rows | length }} manual entr{{ 'y' if (income_rows | length) == 1 else 'ies' }}</div>
                 </div>
+                <div class="card">
+                    <div class="kpi-label">Hours Worked</div>
+                    <div class="kpi-value">{{ total_hours | hours }} hrs</div>
+                    <div class="kpi-sub">
+                        {% if total_hours > 0 %}
+                            Gross: {{ gross_hourly | currency }}/hr &middot; Net: {{ net_hourly | currency }}/hr
+                        {% else %}
+                            Auto-estimated on Spark .xlsx import
+                        {% endif %}
+                    </div>
+                </div>
             </section>
 
             <section class="two-col">
@@ -887,7 +1131,7 @@
                 <div class="card">
                     <h2>Import Spark Earnings (.xlsx)</h2>
                     <p class="kpi-sub" style="margin: 0 0 14px;">
-                        Upload an earnings export downloaded from the Walmart Spark Driver portal. Overlapping dates are safe — duplicate transactions are skipped automatically.
+                        Upload an earnings export from the Walmart Spark Driver portal. Duplicates are skipped automatically, and daily hours worked are auto-estimated from Delivery timestamps (days with only Tips count as 0 hrs) and can be edited below.
                     </p>
                     <form action="{{ url_for('handle_upload_earnings') }}" method="POST" enctype="multipart/form-data">
                         <input type="hidden" name="active_tab" value="income">
@@ -909,7 +1153,7 @@
                     <div class="filter-bar">
                         <div class="form-group">
                             <label for="imp-filter-search">Search</label>
-                            <input id="imp-filter-search" type="text" placeholder="Description or Trip ID..." oninput="filterImportedIncome()">
+                            <input id="imp-filter-search" type="text" placeholder="Date, description, or category..." oninput="filterImportedIncome()">
                         </div>
                         <div class="form-group">
                             <label for="imp-filter-category">Category</label>
@@ -935,13 +1179,22 @@
                         <span id="imp-filter-total">Filtered Total: {{ spark_total | currency }}</span>
                     </div>
                     <div class="table-scroll">
+                        <form id="bulk-hours-form" action="{{ url_for('handle_update_all_hours') }}" method="POST" class="hidden">
+                            <input type="hidden" name="active_tab" value="income">
+                            <input type="hidden" id="bulk-hours-payload" name="hours_json" value="{}">
+                        </form>
                         <table>
                             <thead>
                                 <tr>
                                     <th>Date</th>
                                     <th>Category</th>
                                     <th>Description</th>
-                                    <th>Trip ID</th>
+                                    <th>
+                                        <span class="hours-th">
+                                            Hours Worked
+                                            <button type="button" id="btn-save-all-hours" class="btn-save-all" onclick="saveAllHours()">Save All</button>
+                                        </span>
+                                    </th>
                                     <th>Amount</th>
                                 </tr>
                             </thead>
@@ -951,13 +1204,41 @@
                                         class="imported-row"
                                         data-date="{{ row.date }}"
                                         data-category="{{ row.category }}"
-                                        data-search="{{ (row.description ~ ' ' ~ row.trip_id ~ ' ' ~ row.category) | lower }}"
+                                        data-search="{{ (row.date ~ ' ' ~ (row.date | us_date) ~ ' ' ~ row.description ~ ' ' ~ row.category) | lower }}"
                                         data-amount="{{ row.amount }}"
                                     >
-                                        <td>{{ row.date or "—" }}</td>
+                                        <td>{{ (row.date | us_date) if row.date else "—" }}</td>
                                         <td><span class="badge badge-green">{{ row.category }}</span></td>
                                         <td>{{ row.description }}</td>
-                                        <td class="mono">{{ row.trip_id or "—" }}</td>
+                                        <td>
+                                            {% if row.is_primary_for_day %}
+                                                <form class="hours-form" action="{{ url_for('handle_update_hours') }}" method="POST">
+                                                    <input type="hidden" name="active_tab" value="income">
+                                                    <input type="hidden" name="date" value="{{ row.date }}">
+                                                    <input
+                                                        class="hours-input"
+                                                        type="number"
+                                                        name="hours"
+                                                        step="0.25"
+                                                        min="0"
+                                                        max="24"
+                                                        value="{{ row.hours_worked | hours }}"
+                                                        data-date="{{ row.date }}"
+                                                        data-original="{{ row.hours_worked | hours }}"
+                                                        oninput="markHoursDirty(this)"
+                                                        aria-label="Hours worked for {{ row.date | us_date }}"
+                                                        required
+                                                    >
+                                                    <span class="mono">hrs</span>
+                                                    <button type="submit" class="btn-save-inline">Save</button>
+                                                    {% if row.hours_source == 'auto' %}
+                                                        <span class="hours-tag" title="Auto-estimated from Spark timestamps (edit and click Save to override)">{{ 'tips only' if row.tips_only_day else 'est.' }}</span>
+                                                    {% endif %}
+                                                </form>
+                                            {% else %}
+                                                <span class="mono" title="Daily hours are tracked once per date above">same day</span>
+                                            {% endif %}
+                                        </td>
                                         <td class="positive">{{ row.amount | currency }}</td>
                                     </tr>
                                 {% endfor %}
@@ -987,7 +1268,7 @@
                             <tbody>
                                 {% for row in income_rows %}
                                     <tr>
-                                        <td>{{ row.date }}</td>
+                                        <td>{{ row.date | us_date }}</td>
                                         <td><span class="badge badge-green">{{ row.category }}</span></td>
                                         <td>{{ row.description }}</td>
                                         <td class="positive">{{ row.amount | currency }}</td>
@@ -1223,6 +1504,15 @@
                             <div class="form-group full">
                                 <label for="exp-receipt">Receipt (optional)</label>
                                 <input id="exp-receipt" type="file" name="receipt" accept="image/*,.pdf">
+                                <div class="scan-row">
+                                    <button type="button" id="btn-scan-receipt" class="btn-scan" onclick="scanReceiptImage()">
+                                        &#128247; Scan Receipt to Autofill
+                                    </button>
+                                    <span class="hours-tag" title="Click the menu (☰) → Receipt Scanner to configure a Gemini API key">
+                                        {{ 'Gemini AI' if gemini_configured else 'Local OCR' }}
+                                    </span>
+                                </div>
+                                <div id="scan-status" class="scan-status hidden"></div>
                             </div>
                         </div>
                         <button type="submit" class="btn btn-expense">Save Expense</button>
@@ -1280,10 +1570,10 @@
                                             class="expense-row"
                                             data-date="{{ row.date }}"
                                             data-category="{{ row.category }}"
-                                            data-description="{{ row.description | lower }}"
+                                            data-description="{{ (row.date ~ ' ' ~ (row.date | us_date) ~ ' ' ~ row.description) | lower }}"
                                             data-amount="{{ row.amount }}"
                                         >
-                                            <td>{{ row.date }}</td>
+                                            <td>{{ row.date | us_date }}</td>
                                             <td><span class="badge">{{ row.category }}</span></td>
                                             <td>
                                                 {{ row.description }}
@@ -1674,6 +1964,37 @@
             filterImportedIncome();
         }
 
+        function markHoursDirty(input) {
+            const orig = parseFloat(input.dataset.original || "0");
+            const curr = parseFloat(input.value);
+            const isDirty = !Number.isNaN(curr) && Math.abs(curr - orig) > 1e-6;
+            input.classList.toggle("dirty", isDirty);
+            updateSaveAllButton();
+        }
+
+        function updateSaveAllButton() {
+            const btn = document.getElementById("btn-save-all-hours");
+            if (!btn) return;
+            const dirtyCount = document.querySelectorAll(".hours-input.dirty").length;
+            btn.classList.toggle("has-changes", dirtyCount > 0);
+            btn.textContent = dirtyCount > 0 ? `Save All (${dirtyCount})` : "Save All";
+        }
+
+        function saveAllHours() {
+            const dirtyInputs = document.querySelectorAll(".hours-input.dirty");
+            const payload = {};
+            for (const input of dirtyInputs) {
+                const val = parseFloat(input.value);
+                if (Number.isNaN(val) || val < 0 || val > 24) {
+                    input.reportValidity();
+                    return;
+                }
+                payload[input.dataset.date] = val;
+            }
+            document.getElementById("bulk-hours-payload").value = JSON.stringify(payload);
+            document.getElementById("bulk-hours-form").submit();
+        }
+
         function toggleMenu(event) {
             event.stopPropagation();
             const menu = document.getElementById("hamburger-menu");
@@ -1696,6 +2017,96 @@
 
         function closeRestoreModal() {
             document.getElementById("restore-modal").classList.add("hidden");
+        }
+
+        function openScannerModal() {
+            closeMenu();
+            document.getElementById("scanner-modal").classList.remove("hidden");
+        }
+
+        function closeScannerModal() {
+            document.getElementById("scanner-modal").classList.add("hidden");
+        }
+
+        async function scanReceiptImage() {
+            const fileInput = document.getElementById("exp-receipt");
+            const btn = document.getElementById("btn-scan-receipt");
+            const statusEl = document.getElementById("scan-status");
+
+            if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
+                statusEl.textContent = "Choose a receipt photo or PDF above first, then click Scan.";
+                statusEl.className = "scan-status warn";
+                return;
+            }
+
+            const origLabel = btn.innerHTML;
+            btn.disabled = true;
+            btn.textContent = "Scanning receipt...";
+            statusEl.textContent = "Reading receipt — this takes a second or two...";
+            statusEl.className = "scan-status";
+
+            try {
+                const fd = new FormData();
+                fd.append("receipt", fileInput.files[0]);
+                const resp = await fetch("{{ url_for('handle_scan_receipt') }}", {
+                    method: "POST",
+                    body: fd
+                });
+                const data = await resp.json();
+                if (!resp.ok || !data.ok) {
+                    throw new Error(data.error || "Could not read receipt.");
+                }
+
+                const filled = [];
+                const flashField = (el) => {
+                    if (!el) return;
+                    el.classList.add("autofilled");
+                    setTimeout(() => el.classList.remove("autofilled"), 2800);
+                };
+
+                if (data.date) {
+                    const el = document.getElementById("exp-date");
+                    if (el) { el.value = data.date; flashField(el); filled.push("Date"); }
+                }
+                if (data.amount !== null && data.amount !== undefined && data.amount > 0) {
+                    const el = document.getElementById("exp-amount");
+                    if (el) { el.value = Number(data.amount).toFixed(2); flashField(el); filled.push("Amount"); }
+                }
+                if (data.category) {
+                    const sel = document.getElementById("exp-cat");
+                    if (sel) {
+                        const match = Array.from(sel.options).find((o) => o.value.toLowerCase() === data.category.toLowerCase());
+                        if (match) {
+                            sel.value = match.value;
+                            toggleCustomCategory(match.value);
+                            flashField(sel);
+                            filled.push("Category");
+                        }
+                    }
+                }
+                if (data.description) {
+                    const el = document.getElementById("exp-desc");
+                    if (el) { el.value = data.description; flashField(el); filled.push("Description"); }
+                }
+
+                const engineLabel = data.engine === "gemini" ? "Gemini AI" : "Local OCR";
+                if (filled.length === 0) {
+                    statusEl.textContent = `Scanned with ${engineLabel}, but couldn't confidently detect fields — please enter them manually.`;
+                    statusEl.className = "scan-status warn";
+                } else if (data.warning) {
+                    statusEl.textContent = `Autofilled ${filled.join(", ")} (${engineLabel}). Note: ${data.warning}`;
+                    statusEl.className = "scan-status warn";
+                } else {
+                    statusEl.textContent = `Autofilled ${filled.join(", ")} via ${engineLabel} — review and click Save Expense.`;
+                    statusEl.className = "scan-status ok";
+                }
+            } catch (err) {
+                statusEl.textContent = err.message || "Failed to scan receipt.";
+                statusEl.className = "scan-status err";
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = origLabel;
+            }
         }
 
         function openClearModal() {

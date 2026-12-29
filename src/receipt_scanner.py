@@ -1,0 +1,374 @@
+from __future__ import annotations
+
+import base64
+import io
+import json
+import mimetypes
+import re
+from datetime import datetime
+
+from src.config import GEMINI_MODEL
+
+_OCR_ENGINE = None
+
+CATEGORY_KEYWORDS = {
+    "Fuel": (
+        "shell", "marathon", "exxon", "mobil", "chevron", "texaco", "bp ", "speedway",
+        "circle k", "sunoco", "valero", "citgo", "casey", "sheetz", "wawa", "pilot",
+        "love's", "loves", "quiktrip", "racetrac", "murphy", "costco gas", "sam's fuel",
+        "unleaded", "regular", "midgrade", "premium", "diesel", "gallon", "gal ",
+        "pump", "fuel", "gasoline", "gas station", "kroger fuel",
+    ),
+    "Maintenance": (
+        "autozone", "o'reilly", "oreilly", "advance auto", "napa", "jiffy lube",
+        "valvoline", "firestone", "goodyear", "discount tire", "meineke", "midas",
+        "pep boys", "car wash", "carwash", "oil change", "tire", "brake", "wiper",
+        "air filter", "oil filter", "mechanic", "repair", "alignment", "inspection",
+        "take 5", "christian brothers", "service center",
+    ),
+    "Insurance": (
+        "geico", "progressive", "state farm", "allstate", "usaa", "liberty mutual",
+        "nationwide", "farmers", "travelers", "insurance", "policy", "premium",
+    ),
+    "Equipment": (
+        "at&t", "att ", "verizon", "t-mobile", "tmobile", "apple", "best buy",
+        "amazon", "charger", "cable", "phone mount", "dash cam", "dashcam",
+        "insulated", "delivery bag", "cooler", "flashlight", "cart", "dolly",
+        "wireless", "cell phone", "mobile bill",
+    ),
+}
+
+NOISE_MERCHANT_PATTERNS = (
+    r"^welcome",
+    r"^thank\s+you",
+    r"^receipt",
+    r"^customer\s+copy",
+    r"^merchant\s+copy",
+    r"^store\s*#?\s*\d*",
+    r"^\d{3}[-.\s]?\d{3}[-.\s]?\d{4}",
+    r"^\d+\s+[a-z0-9.\s]+(st|street|rd|road|ave|avenue|blvd|dr|drive|ln|lane|hwy|pkwy)\b",
+    r"^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}",
+    r"^[a-z\s]+,\s*[a-z]{2}\s+\d{5}",
+)
+
+
+def _get_ocr_engine():
+    global _OCR_ENGINE
+    if _OCR_ENGINE is None:
+        from rapidocr_onnxruntime import RapidOCR
+
+        _OCR_ENGINE = RapidOCR()
+    return _OCR_ENGINE
+
+
+def _guess_mime_type(filename: str) -> str:
+    guessed, _ = mimetypes.guess_type(filename or "")
+    if guessed:
+        return guessed
+    lower = (filename or "").lower()
+    if lower.endswith(".pdf"):
+        return "application/pdf"
+    if lower.endswith(".png"):
+        return "image/png"
+    if lower.endswith(".webp"):
+        return "image/webp"
+    return "image/jpeg"
+
+
+def _match_category(text: str, categories: list[str]) -> str:
+    low = f" {text.lower()} "
+    cat_lookup = {c.lower(): c for c in categories}
+    for cat_name, keywords in CATEGORY_KEYWORDS.items():
+        if cat_name.lower() in cat_lookup:
+            if any(kw in low for kw in keywords):
+                return cat_lookup[cat_name.lower()]
+    return ""
+
+
+def _parse_date_from_text(text: str) -> str:
+    # YYYY-MM-DD
+    for m in re.finditer(r"\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b", text):
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            return datetime(y, mo, d).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+
+    # MM/DD/YYYY or MM-DD-YYYY or MM/DD/YY
+    for m in re.finditer(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b", text):
+        mo, d, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if y < 100:
+            y += 2000
+        if 2018 <= y <= 2035:
+            try:
+                return datetime(y, mo, d).strftime("%Y-%m-%d")
+            except ValueError:
+                pass
+
+    # Mon DD, YYYY (e.g., Dec 14, 2026)
+    month_pat = r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(20\d{2})"
+    m = re.search(month_pat, text, flags=re.IGNORECASE)
+    if m:
+        mon_abbr = m.group(1)[:3].title()
+        try:
+            return datetime.strptime(f"{mon_abbr} {m.group(2)} {m.group(3)}", "%b %d %Y").strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+
+    return ""
+
+
+def _parse_amount_from_lines(lines: list[str]) -> float | None:
+    money_re = re.compile(r"\$?\s*(\d{1,5}(?:,\d{3})*\.\d{2})\b")
+
+    def extract_vals(line: str) -> list[float]:
+        vals = []
+        for m in money_re.finditer(line):
+            try:
+                v = float(m.group(1).replace(",", ""))
+                if 0.01 <= v <= 50000:
+                    vals.append(round(v, 2))
+            except ValueError:
+                pass
+        return vals
+
+    # Pass 1: Explicit TOTAL / AMOUNT DUE / BALANCE DUE lines (excluding SUBTOTAL)
+    total_candidates: list[float] = []
+    for idx, line in enumerate(lines):
+        low = line.lower()
+        if "subtotal" in low or "sub total" in low or "sub-total" in low or "savings" in low or "change" in low:
+            continue
+        if any(k in low for k in ("grand total", "amount due", "balance due", "total due", "total sale", "total")):
+            vals = extract_vals(line)
+            if not vals and idx + 1 < len(lines):
+                vals = extract_vals(lines[idx + 1])
+            total_candidates.extend(vals)
+    if total_candidates:
+        return max(total_candidates)
+
+    # Pass 2: Payment card lines (VISA, MASTERCARD, DEBIT, CREDIT, PAID)
+    card_candidates: list[float] = []
+    for line in lines:
+        low = line.lower()
+        if any(k in low for k in ("visa", "mastercard", "amex", "discover", "debit", "credit", "paid", "charge")):
+            card_candidates.extend(extract_vals(line))
+    if card_candidates:
+        return max(card_candidates)
+
+    # Pass 3: Fallback to largest dollar amount on the receipt
+    all_vals: list[float] = []
+    for line in lines:
+        low = line.lower()
+        if any(k in low for k in ("gal", "mpg", "odometer", "mileage", "points", "rewards")):
+            continue
+        all_vals.extend(extract_vals(line))
+    return max(all_vals) if all_vals else None
+
+
+def _parse_merchant_from_lines(lines: list[str]) -> str:
+    for line in lines[:8]:
+        cleaned = re.sub(r"\s+", " ", line).strip(" -*#:|")
+        if len(cleaned) < 2 or len(cleaned) > 48:
+            continue
+        low = cleaned.lower()
+        if not any(ch.isalpha() for ch in cleaned):
+            continue
+        if any(re.search(pat, low) for pat in NOISE_MERCHANT_PATTERNS):
+            continue
+        # Clean all-caps merchant names nicely (keep short acronyms like BP, AT&T)
+        if cleaned.isupper() and len(cleaned) > 4:
+            cleaned = cleaned.title()
+        return cleaned
+    return ""
+
+
+def _parse_receipt_text(lines: list[str], categories: list[str]) -> dict:
+    full_text = "\n".join(lines)
+    merchant = _parse_merchant_from_lines(lines)
+    date_str = _parse_date_from_text(full_text)
+    amount = _parse_amount_from_lines(lines)
+    category = _match_category(f"{merchant} {full_text}", categories)
+
+    return {
+        "date": date_str,
+        "amount": amount,
+        "description": merchant,
+        "category": category,
+        "raw_text": full_text[:400],
+    }
+
+
+def _scan_with_local_ocr(file_bytes: bytes, filename: str, categories: list[str]) -> dict:
+    mime = _guess_mime_type(filename)
+    if mime == "application/pdf":
+        raise ValueError(
+            "PDF receipt scanning requires a Gemini API key (or upload a photo/screenshot of the receipt for free local OCR)."
+        )
+
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    img = Image.open(io.BytesIO(file_bytes))
+    img = ImageOps.exif_transpose(img).convert("RGB")
+
+    # Resize very large phone photos for faster OCR while preserving text clarity
+    max_dim = 1800
+    if max(img.size) > max_dim:
+        img.thumbnail((max_dim, max_dim))
+
+    engine = _get_ocr_engine()
+    ocr_result, _ = engine(np.array(img))
+
+    lines: list[str] = []
+    if ocr_result:
+        # Sort top-to-bottom by y coordinate, then left-to-right
+        sorted_items = sorted(ocr_result, key=lambda item: (item[0][0][1], item[0][0][0]))
+        for item in sorted_items:
+            txt = str(item[1]).strip()
+            if txt:
+                lines.append(txt)
+
+    if not lines:
+        raise ValueError("Could not read any text from that image. Try a clearer, well-lit photo.")
+
+    parsed = _parse_receipt_text(lines, categories)
+    parsed["engine"] = "local_ocr"
+    parsed["warning"] = ""
+    return parsed
+
+
+def _normalize_gemini_result(raw: dict, categories: list[str]) -> dict:
+    date_str = str(raw.get("date") or "").strip()
+    if date_str:
+        date_str = _parse_date_from_text(date_str) or (
+            date_str if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_str) else ""
+        )
+
+    amount = None
+    raw_amt = raw.get("amount")
+    if raw_amt is not None and str(raw_amt).strip() != "":
+        try:
+            amt_val = round(float(str(raw_amt).replace("$", "").replace(",", "").strip()), 2)
+            if amt_val > 0:
+                amount = amt_val
+        except ValueError:
+            pass
+
+    description = str(raw.get("description") or "").strip()[:80]
+    raw_cat = str(raw.get("category") or "").strip()
+
+    cat_lookup = {c.lower(): c for c in categories}
+    category = cat_lookup.get(raw_cat.lower(), "")
+    if not category:
+        category = _match_category(f"{description} {raw_cat}", categories)
+
+    return {
+        "date": date_str,
+        "amount": amount,
+        "description": description,
+        "category": category,
+        "engine": "gemini",
+        "raw_text": "",
+        "warning": "",
+    }
+
+
+def _scan_with_gemini(
+    file_bytes: bytes, filename: str, categories: list[str], api_key: str
+) -> dict:
+    from google import genai
+
+    mime_type = _guess_mime_type(filename)
+    allowed_cats = ", ".join(categories) if categories else "Fuel, Maintenance, Equipment, Insurance"
+    prompt = (
+        "Extract expense information from this receipt for a delivery driver's business expense log. "
+        "Return a JSON object with:\n"
+        "- date: purchase date in YYYY-MM-DD format (empty string if unreadable)\n"
+        "- amount: final total paid as a positive number (e.g. 34.56; null if unreadable)\n"
+        "- description: short, clean merchant name or concise expense description (e.g. 'Marathon', 'Shell gas fill-up', 'AutoZone wiper blades')\n"
+        f"- category: best match from [{allowed_cats}] (or empty string if unsure)\n"
+        "Use the final TOTAL paid (including tax), not subtotal."
+    )
+
+    schema = {
+        "type": "object",
+        "properties": {
+            "date": {"type": "string", "description": "Purchase date in YYYY-MM-DD format, or empty string."},
+            "amount": {"type": "number", "description": "Final total amount paid."},
+            "description": {"type": "string", "description": "Short merchant name or concise description."},
+            "category": {"type": "string", "description": f"Best category from: {allowed_cats}."},
+        },
+        "required": ["date", "amount", "description", "category"],
+    }
+
+    client = genai.Client(api_key=api_key)
+
+    if hasattr(client, "interactions"):
+        file_b64 = base64.b64encode(file_bytes).decode("utf-8")
+        media_block = {
+            "type": "document" if mime_type == "application/pdf" else "image",
+            "data": file_b64,
+            "mime_type": mime_type,
+        }
+        interaction = client.interactions.create(
+            model=GEMINI_MODEL,
+            input=[
+                {"type": "text", "text": prompt},
+                media_block,
+            ],
+            response_format={
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": schema,
+            },
+            store=False,
+        )
+        output_text = interaction.output_text or "{}"
+    else:
+        # Compatibility path for Python 3.9 environments running google-genai 1.x
+        from google.genai import types
+
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=[
+                prompt,
+                types.Part.from_bytes(data=file_bytes, mime_type=mime_type),
+            ],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=schema,
+            ),
+        )
+        output_text = response.text or "{}"
+
+    raw = json.loads(output_text)
+    if not isinstance(raw, dict):
+        raise ValueError("Unexpected response format from Gemini.")
+    return _normalize_gemini_result(raw, categories)
+
+
+def scan_receipt(
+    file_bytes: bytes,
+    filename: str,
+    categories: list[str],
+    api_key: str = "",
+) -> dict:
+    """Scan a receipt image/PDF using Gemini Vision if api_key is set, else local OCR.
+
+    If Gemini fails on an image receipt, automatically falls back to local OCR with a warning.
+    """
+    if not file_bytes:
+        raise ValueError("Uploaded receipt file is empty.")
+
+    if api_key.strip():
+        try:
+            return _scan_with_gemini(file_bytes, filename, categories, api_key.strip())
+        except Exception as exc:
+            mime = _guess_mime_type(filename)
+            if mime == "application/pdf":
+                raise ValueError(f"Gemini scan failed: {exc}") from exc
+            fallback = _scan_with_local_ocr(file_bytes, filename, categories)
+            fallback["warning"] = f"Gemini unavailable ({exc}); fell back to local OCR."
+            return fallback
+
+    return _scan_with_local_ocr(file_bytes, filename, categories)

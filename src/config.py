@@ -27,8 +27,13 @@ BACKUPS_DIR = os.path.join(PROJECT_ROOT, "backups")
 EXPENSES_CSV = os.path.join(DATA_DIR, "expenses.csv")
 INCOME_CSV = os.path.join(DATA_DIR, "income.csv")
 IMPORTED_INCOME_CSV = os.path.join(DATA_DIR, "imported_income.csv")
+DAILY_HOURS_CSV = os.path.join(DATA_DIR, "daily_hours.csv")
 MILEAGE_CSV = os.path.join(DATA_DIR, "mileage.csv")
+SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 UPLOADED_EARNINGS_FILE = os.path.join(DATA_DIR, "spark_earnings.xlsx")
+
+# Optional Gemini Vision model for receipt scanning (used only when an API key is configured)
+GEMINI_MODEL = "gemini-helium"
 
 # Commute Settings (e.g., 0.15 for 15%)
 COMMUTE_PERCENTAGE = 0.15

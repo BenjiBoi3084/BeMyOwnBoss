@@ -8,6 +8,7 @@ import pandas as pd
 from flask import (
     Flask,
     flash,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -32,22 +33,29 @@ from src.data_manager import (
     add_expense,
     add_income,
     add_mileage,
+    bulk_set_daily_hours,
     calc_mileage_deduction,
     clear_all_data,
     create_backup_zip,
     delete_expense,
     delete_income,
     delete_mileage,
+    get_daily_hours_map,
+    get_gemini_api_key,
     get_irs_mileage_rate,
     get_latest_odometer,
     import_spark_excel,
+    load_daily_hours,
     load_expenses,
     load_imported_income,
     load_manual_income,
     load_mileage,
     restore_backup_zip,
     save_receipt_file,
+    set_daily_hours,
+    set_gemini_api_key,
 )
+from src.receipt_scanner import scan_receipt
 
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "5050"))
@@ -74,8 +82,7 @@ def format_miles(value: float) -> str:
 def format_short_date(date_str: str, include_year: bool = False) -> str:
     try:
         dt = datetime.strptime(str(date_str).strip(), "%Y-%m-%d")
-        label = f"{dt.strftime('%b')} {dt.day}"
-        return f"{label} '{dt.strftime('%y')}" if include_year else label
+        return dt.strftime("%m/%d/%Y") if include_year else dt.strftime("%m/%d")
     except ValueError:
         return str(date_str).strip()
 
@@ -102,6 +109,7 @@ def _redirect_tab(default_tab: str = "overview"):
 
 app.jinja_env.filters["currency"] = format_currency
 app.jinja_env.filters["miles"] = format_miles
+app.jinja_env.filters["hours"] = format_miles
 app.jinja_env.filters["us_date"] = format_us_date
 
 
@@ -187,19 +195,46 @@ def dashboard():
         )
     income_rows.reverse()
 
-    # Imported Spark income (newest first)
+    # Imported Spark income (newest first, Delivery before Tips on the same day)
+    daily_hours_df = load_daily_hours()
+    hours_map = get_daily_hours_map(daily_hours_df)
+    total_hours = round(float(daily_hours_df["hours"].sum()), 2) if not daily_hours_df.empty else 0.0
+    gross_hourly = round(total_earnings / total_hours, 2) if total_hours > 0 else 0.0
+    net_hourly = round(net_profit / total_hours, 2) if total_hours > 0 else 0.0
+
+    cat_priority = {"Delivery": 0, "Incentives": 1, "Other": 2, "Tips": 3}
     imported_rows = []
     if not imported_df.empty:
-        sorted_imp = imported_df.sort_values("date", ascending=False)
+        days_with_non_tip = set(
+            imported_df[imported_df["category"] != "Tips"]["date"].astype(str).tolist()
+        )
+        sorted_imp = imported_df.copy()
+        sorted_imp["_cat_order"] = sorted_imp["category"].map(lambda c: cat_priority.get(str(c), 2))
+        sorted_imp = sorted_imp.sort_values(["date", "_cat_order"], ascending=[False, True])
+        seen_dates: set[str] = set()
         for _, row in sorted_imp.iterrows():
+            d_str = str(row["date"])
+            is_primary_for_day = bool(d_str) and d_str not in seen_dates
+            if d_str:
+                seen_dates.add(d_str)
+            tips_only_day = bool(d_str) and d_str not in days_with_non_tip
+            if d_str in hours_map:
+                day_hours = hours_map[d_str]["hours"]
+                hours_source = hours_map[d_str]["source"]
+            else:
+                day_hours = 0.0
+                hours_source = "auto" if tips_only_day else "unset"
             imported_rows.append(
                 {
-                    "date": str(row["date"]),
+                    "date": d_str,
                     "category": str(row["category"]),
                     "description": str(row["description"]),
-                    "trip_id": str(row["trip_id"]),
                     "amount": float(row["amount"]),
                     "source_file": str(row["source_file"]),
+                    "is_primary_for_day": is_primary_for_day,
+                    "tips_only_day": tips_only_day,
+                    "hours_worked": day_hours,
+                    "hours_source": hours_source,
                 }
             )
 
@@ -273,10 +308,13 @@ def dashboard():
 
     top_expense_category = cat_chart_data["categories"][0] if cat_chart_data["categories"] else None
     top_expense_amount = cat_chart_data["amounts"][0] if cat_chart_data["amounts"] else 0.0
+    gemini_key, gemini_key_source = get_gemini_api_key()
 
     return render_template(
         "dashboard.html",
         active_tab=active_tab,
+        gemini_configured=bool(gemini_key),
+        gemini_key_source=gemini_key_source,
         today=datetime.now().strftime("%Y-%m-%d"),
         default_sunday=most_recent_sunday(),
         latest_odometer=latest_odometer,
@@ -288,6 +326,9 @@ def dashboard():
         top_expense_amount=top_expense_amount,
         net_profit=net_profit,
         profit_margin=profit_margin,
+        total_hours=total_hours,
+        gross_hourly=gross_hourly,
+        net_hourly=net_hourly,
         total_miles=total_miles,
         total_commute_miles=round(total_commute_miles, 2),
         total_business_miles=round(total_business_miles, 2),
@@ -391,6 +432,60 @@ def handle_delete_income(row_id: int):
     return _redirect_tab("income")
 
 
+@app.route("/update-hours", methods=["POST"])
+def handle_update_hours():
+    date_str = request.form.get("date", "").strip()
+    raw_hours = request.form.get("hours", "").strip()
+    if not date_str:
+        flash("A valid date is required to update hours worked.", "error")
+        return _redirect_tab("income")
+    try:
+        hours_val = float(raw_hours)
+        if hours_val < 0 or hours_val > 24:
+            raise ValueError("Out of range")
+    except ValueError:
+        flash("Hours worked must be a number between 0 and 24.", "error")
+        return _redirect_tab("income")
+
+    set_daily_hours(date_str, hours_val, source="manual")
+    flash(f"Updated hours worked for {format_us_date(date_str)} to {format_miles(hours_val)} hrs.", "success")
+    return _redirect_tab("income")
+
+
+@app.route("/update-all-hours", methods=["POST"])
+def handle_update_all_hours():
+    raw_payload = request.form.get("hours_json", "").strip()
+    try:
+        parsed = json.loads(raw_payload) if raw_payload else {}
+        if not isinstance(parsed, dict):
+            raise ValueError("Invalid payload")
+    except ValueError:
+        flash("Could not read hours updates.", "error")
+        return _redirect_tab("income")
+
+    cleaned: dict[str, float] = {}
+    for date_str, raw_val in parsed.items():
+        d_str = str(date_str).strip()
+        if not d_str:
+            continue
+        try:
+            hours_val = float(raw_val)
+            if hours_val < 0 or hours_val > 24:
+                raise ValueError("Out of range")
+        except (ValueError, TypeError):
+            flash(f"Invalid hours value for {format_us_date(d_str)} (must be between 0 and 24).", "error")
+            return _redirect_tab("income")
+        cleaned[d_str] = hours_val
+
+    if not cleaned:
+        flash("No unsaved hour changes to save.", "error")
+        return _redirect_tab("income")
+
+    saved_count = bulk_set_daily_hours(cleaned, source="manual")
+    flash(f"Saved hours worked for {saved_count} day{'s' if saved_count != 1 else ''}.", "success")
+    return _redirect_tab("income")
+
+
 @app.route("/add-mileage", methods=["POST"])
 def handle_add_mileage():
     week_ending = request.form.get("week_ending", "").strip() or most_recent_sunday()
@@ -490,6 +585,7 @@ def export_expenses():
 
     if not expenses_df.empty:
         export_df = expenses_df.sort_values("date", ascending=True).copy()
+        export_df["date"] = export_df["date"].apply(format_us_date)
         export_df = export_df.rename(
             columns={
                 "date": "Date",
@@ -529,7 +625,7 @@ def export_expenses():
         ]
         mileage_export_df = pd.DataFrame(
             {
-                "Week Ending": sorted_m["week_ending"],
+                "Week Ending": sorted_m["week_ending"].apply(format_us_date),
                 "Start Odometer": [int(v) if str(v).isdigit() else "" for v in sorted_m["odometer_start"]],
                 "End Odometer": [int(v) if str(v).isdigit() else "" for v in sorted_m["odometer_end"]],
                 "Total Miles": sorted_m["total_miles"],
@@ -652,6 +748,47 @@ def handle_clear_all_data():
 @app.route("/receipts/<path:filename>")
 def serve_receipt(filename: str):
     return send_from_directory(RECEIPTS_DIR, filename)
+
+
+@app.route("/scan-receipt", methods=["POST"])
+def handle_scan_receipt():
+    file = request.files.get("receipt")
+    if not file or not file.filename:
+        return jsonify({"ok": False, "error": "Please choose a receipt image or PDF first."}), 400
+
+    file_bytes = file.read()
+    if len(file_bytes) > 15 * 1024 * 1024:
+        return jsonify({"ok": False, "error": "Receipt file is too large (15 MB max)."}), 400
+
+    expenses_df = load_expenses()
+    expense_cats = list(EXPENSE_CATEGORIES)
+    if not expenses_df.empty:
+        for cat in expenses_df["category"].dropna().unique():
+            if cat and cat not in expense_cats:
+                expense_cats.append(str(cat))
+
+    api_key, _ = get_gemini_api_key()
+    try:
+        result = scan_receipt(file_bytes, file.filename, expense_cats, api_key=api_key)
+        return jsonify({"ok": True, **result})
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.route("/settings/gemini-key", methods=["POST"])
+def handle_gemini_key_settings():
+    action = request.form.get("action", "save").strip().lower()
+    if action == "clear":
+        set_gemini_api_key("")
+        flash("Saved Gemini API key removed. Receipt scanning will use free local OCR.", "success")
+    else:
+        api_key = request.form.get("gemini_api_key", "").strip()
+        if not api_key:
+            flash("Please paste a valid Gemini API key.", "error")
+            return _redirect_tab("expenses")
+        set_gemini_api_key(api_key)
+        flash("Gemini API key saved locally (in data/settings.json). Receipt scanning now uses Gemini AI!", "success")
+    return _redirect_tab("expenses")
 
 
 if __name__ == "__main__":

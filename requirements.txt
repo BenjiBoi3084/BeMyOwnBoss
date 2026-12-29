@@ -2,3 +2,6 @@ flask
 pandas
 openpyxl
 plotly
+pillow
+rapidocr-onnxruntime
+google-genai
