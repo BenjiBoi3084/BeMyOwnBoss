@@ -273,12 +273,33 @@ def _normalize_gemini_result(raw: dict, categories: list[str]) -> dict:
     }
 
 
+def _prepare_image_for_gemini(file_bytes: bytes, mime_type: str) -> tuple[bytes, str]:
+    """Resize/compress large phone photos before uploading to Gemini for much faster scans."""
+    if mime_type == "application/pdf":
+        return file_bytes, mime_type
+    try:
+        from PIL import Image, ImageOps
+
+        img = Image.open(io.BytesIO(file_bytes))
+        img = ImageOps.exif_transpose(img).convert("RGB")
+        max_dim = 1600
+        if max(img.size) > max_dim or len(file_bytes) > 450_000:
+            img.thumbnail((max_dim, max_dim))
+            out = io.BytesIO()
+            img.save(out, format="JPEG", quality=85, optimize=True)
+            return out.getvalue(), "image/jpeg"
+    except Exception:
+        pass
+    return file_bytes, mime_type
+
+
 def _scan_with_gemini(
     file_bytes: bytes, filename: str, categories: list[str], api_key: str
 ) -> dict:
     from google import genai
 
     mime_type = _guess_mime_type(filename)
+    upload_bytes, upload_mime = _prepare_image_for_gemini(file_bytes, mime_type)
     allowed_cats = ", ".join(categories) if categories else "Fuel, Maintenance, Equipment, Insurance"
     prompt = (
         "Extract expense information from this receipt for a delivery driver's business expense log. "
@@ -304,11 +325,11 @@ def _scan_with_gemini(
     client = genai.Client(api_key=api_key)
 
     if hasattr(client, "interactions"):
-        file_b64 = base64.b64encode(file_bytes).decode("utf-8")
+        file_b64 = base64.b64encode(upload_bytes).decode("utf-8")
         media_block = {
-            "type": "document" if mime_type == "application/pdf" else "image",
+            "type": "document" if upload_mime == "application/pdf" else "image",
             "data": file_b64,
-            "mime_type": mime_type,
+            "mime_type": upload_mime,
         }
         interaction = client.interactions.create(
             model=GEMINI_MODEL,
@@ -316,6 +337,7 @@ def _scan_with_gemini(
                 {"type": "text", "text": prompt},
                 media_block,
             ],
+            generation_config={"thinking_level": "low"},
             response_format={
                 "type": "text",
                 "mime_type": "application/json",
@@ -328,17 +350,29 @@ def _scan_with_gemini(
         # Compatibility path for Python 3.9 environments running google-genai 1.x
         from google.genai import types
 
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=[
-                prompt,
-                types.Part.from_bytes(data=file_bytes, mime_type=mime_type),
-            ],
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=schema,
-            ),
-        )
+        parts = [
+            prompt,
+            types.Part.from_bytes(data=upload_bytes, mime_type=upload_mime),
+        ]
+        try:
+            response = client.models.generate_content(
+                model=GEMINI_MODEL,
+                contents=parts,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=schema,
+                    thinking_config=types.ThinkingConfig(thinking_budget=256),
+                ),
+            )
+        except Exception:
+            response = client.models.generate_content(
+                model=GEMINI_MODEL,
+                contents=parts,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=schema,
+                ),
+            )
         output_text = response.text or "{}"
 
     raw = json.loads(output_text)

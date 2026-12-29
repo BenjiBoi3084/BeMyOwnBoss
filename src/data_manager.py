@@ -136,6 +136,120 @@ def delete_expense(row_index: int) -> bool:
     return False
 
 
+def attach_receipt_to_expense(row_index: int, receipt_filename: str) -> dict | None:
+    """Attach a saved receipt filename to an existing logged expense row."""
+    df = load_expenses()
+    if 0 <= row_index < len(df):
+        df.at[row_index, "receipt_filename"] = receipt_filename
+        df.to_csv(EXPENSES_CSV, index=False)
+        row = df.iloc[row_index]
+        return {
+            "id": int(row_index),
+            "date": str(row["date"]),
+            "category": str(row["category"]),
+            "description": str(row["description"]),
+            "amount": float(row["amount"]),
+            "receipt_filename": str(row["receipt_filename"]),
+        }
+    return None
+
+
+def find_matching_unattached_expenses(
+    amount: float | None,
+    date_str: str = "",
+    description: str = "",
+    category: str = "",
+    max_day_diff: int = 7,
+) -> list[dict]:
+    """Find logged expenses with no receipt saved that closely match a scanned receipt."""
+    if amount is None or amount <= 0:
+        return []
+
+    df = load_expenses()
+    if df.empty:
+        return []
+
+    scan_dt = None
+    if date_str:
+        try:
+            scan_dt = datetime.strptime(date_str.strip(), "%Y-%m-%d").date()
+        except ValueError:
+            scan_dt = None
+
+    scan_tokens = {
+        tok for tok in re.findall(r"[a-z0-9]+", (description or "").lower()) if len(tok) >= 2
+    }
+    scan_cat = (category or "").strip().lower()
+
+    candidates: list[tuple[int, str, dict]] = []
+    for idx, row in df.iterrows():
+        if str(row["receipt_filename"]).strip():
+            continue
+        row_amt = round(float(row["amount"]), 2)
+        if abs(row_amt - round(float(amount), 2)) > 0.01:
+            continue
+
+        row_date_str = str(row["date"]).strip()
+        day_diff = None
+        score = 0
+
+        if scan_dt and row_date_str:
+            try:
+                row_dt = datetime.strptime(row_date_str, "%Y-%m-%d").date()
+                day_diff = abs((row_dt - scan_dt).days)
+            except ValueError:
+                day_diff = None
+
+        if day_diff is not None:
+            if day_diff > max_day_diff:
+                continue
+            if day_diff == 0:
+                score += 100
+            elif day_diff <= 1:
+                score += 85
+            elif day_diff <= 3:
+                score += 70
+            else:
+                score += 50
+
+        row_cat = str(row["category"]).strip().lower()
+        row_desc = str(row["description"]).strip()
+        row_tokens = {tok for tok in re.findall(r"[a-z0-9]+", row_desc.lower()) if len(tok) >= 2}
+
+        cat_match = bool(scan_cat and row_cat == scan_cat)
+        token_overlap = bool(scan_tokens and row_tokens and (
+            scan_tokens & row_tokens
+            or any(a in b or b in a for a in scan_tokens for b in row_tokens if min(len(a), len(b)) >= 3)
+        ))
+
+        if cat_match:
+            score += 20
+        if token_overlap:
+            score += 25
+
+        # If we had no usable date, require at least category or merchant similarity
+        if day_diff is None and not (cat_match or token_overlap):
+            continue
+
+        candidates.append(
+            (
+                score,
+                row_date_str,
+                {
+                    "id": int(idx),
+                    "date": row_date_str,
+                    "category": str(row["category"]).strip(),
+                    "description": row_desc,
+                    "amount": row_amt,
+                    "day_diff": day_diff,
+                },
+            )
+        )
+
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [item[2] for item in candidates[:3]]
+
+
 def load_manual_income() -> pd.DataFrame:
     _ensure_dirs()
     if os.path.exists(INCOME_CSV):

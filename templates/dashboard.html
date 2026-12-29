@@ -685,6 +685,50 @@
             border-color: var(--green) !important;
             box-shadow: 0 0 0 1px var(--green);
         }
+        .scan-matches {
+            margin-top: 8px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            background: var(--surface-alt);
+            border: 1px solid var(--accent);
+            font-size: 0.82rem;
+        }
+        .scan-matches-title {
+            font-weight: 700;
+            color: var(--accent);
+            margin-bottom: 8px;
+        }
+        .scan-match-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 6px 0;
+            border-top: 1px solid var(--border);
+        }
+        .scan-match-info {
+            min-width: 0;
+            color: var(--text);
+            line-height: 1.35;
+        }
+        .scan-match-sub {
+            color: var(--muted);
+            font-size: 0.76rem;
+        }
+        .btn-link-receipt {
+            background: var(--accent);
+            color: var(--btn-ink);
+            border: none;
+            border-radius: 6px;
+            padding: 6px 10px;
+            font-size: 0.76rem;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+        .btn-link-receipt:hover:not(:disabled) { opacity: 0.9; }
+        .btn-link-receipt:disabled { opacity: 0.6; cursor: wait; }
         .menu-pill {
             margin-left: auto;
             font-size: 0.7rem;
@@ -1503,7 +1547,7 @@
                             </div>
                             <div class="form-group full">
                                 <label for="exp-receipt">Receipt (optional)</label>
-                                <input id="exp-receipt" type="file" name="receipt" accept="image/*,.pdf">
+                                <input id="exp-receipt" type="file" name="receipt" accept="image/*,.pdf" onchange="clearScanState()">
                                 <div class="scan-row">
                                     <button type="button" id="btn-scan-receipt" class="btn-scan" onclick="scanReceiptImage()">
                                         &#128247; Scan Receipt to Autofill
@@ -1513,6 +1557,7 @@
                                     </span>
                                 </div>
                                 <div id="scan-status" class="scan-status hidden"></div>
+                                <div id="scan-matches" class="scan-matches hidden"></div>
                             </div>
                         </div>
                         <button type="submit" class="btn btn-expense">Save Expense</button>
@@ -2028,6 +2073,94 @@
             document.getElementById("scanner-modal").classList.add("hidden");
         }
 
+        function escapeHtml(str) {
+            return String(str || "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+        }
+
+        function clearScanState() {
+            const statusEl = document.getElementById("scan-status");
+            const matchesEl = document.getElementById("scan-matches");
+            if (statusEl) {
+                statusEl.textContent = "";
+                statusEl.className = "scan-status hidden";
+            }
+            if (matchesEl) {
+                matchesEl.innerHTML = "";
+                matchesEl.className = "scan-matches hidden";
+            }
+        }
+
+        function renderScanMatches(matches) {
+            const container = document.getElementById("scan-matches");
+            if (!container) return;
+            if (!Array.isArray(matches) || matches.length === 0) {
+                container.innerHTML = "";
+                container.className = "scan-matches hidden";
+                return;
+            }
+            const title = matches.length === 1
+                ? "Matching expense found (no receipt saved):"
+                : "Matching expenses found (no receipt saved):";
+            const itemsHtml = matches.map((m) => {
+                const diffText = m.day_diff === 0
+                    ? "exact date"
+                    : (m.day_diff === 1 ? "1 day apart" : (m.day_diff !== null && m.day_diff !== undefined ? `${m.day_diff} days apart` : ""));
+                const subParts = [m.date_display, m.category, diffText].filter(Boolean).join(" · ");
+                return `
+                    <div class="scan-match-item">
+                        <div class="scan-match-info">
+                            <strong>${escapeHtml(m.description)}</strong> — <span class="negative">${escapeHtml(m.amount_display)}</span>
+                            <div class="scan-match-sub">${escapeHtml(subParts)}</div>
+                        </div>
+                        <button type="button" class="btn-link-receipt" onclick="attachScannedReceipt(${m.id}, this)">Link Receipt</button>
+                    </div>
+                `;
+            }).join("");
+
+            container.innerHTML = `
+                <div class="scan-matches-title">${title}</div>
+                ${itemsHtml}
+                <div class="scan-match-sub" style="margin-top: 6px;">Or ignore and click Save Expense below to log as a new expense.</div>
+            `;
+            container.className = "scan-matches";
+        }
+
+        async function attachScannedReceipt(rowId, btn) {
+            const fileInput = document.getElementById("exp-receipt");
+            const statusEl = document.getElementById("scan-status");
+            if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
+                statusEl.textContent = "Receipt file is no longer selected — please re-select it first.";
+                statusEl.className = "scan-status err";
+                return;
+            }
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = "Linking...";
+            }
+            try {
+                const fd = new FormData();
+                fd.append("receipt", fileInput.files[0]);
+                fd.append("active_tab", "expenses");
+                await fetch(`/attach-receipt/${rowId}`, {
+                    method: "POST",
+                    body: fd,
+                    redirect: "manual"
+                });
+                window.location.href = "/?tab=expenses";
+            } catch (err) {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = "Link Receipt";
+                }
+                statusEl.textContent = "Could not attach receipt. Please try again.";
+                statusEl.className = "scan-status err";
+            }
+        }
+
         async function scanReceiptImage() {
             const fileInput = document.getElementById("exp-receipt");
             const btn = document.getElementById("btn-scan-receipt");
@@ -2039,10 +2172,11 @@
                 return;
             }
 
+            renderScanMatches([]);
             const origLabel = btn.innerHTML;
             btn.disabled = true;
             btn.textContent = "Scanning receipt...";
-            statusEl.textContent = "Reading receipt — this takes a second or two...";
+            statusEl.textContent = "Reading receipt — this takes a few seconds...";
             statusEl.className = "scan-status";
 
             try {
@@ -2089,10 +2223,16 @@
                     if (el) { el.value = data.description; flashField(el); filled.push("Description"); }
                 }
 
+                const matches = data.matched_expenses || [];
+                renderScanMatches(matches);
+
                 const engineLabel = data.engine === "gemini" ? "Gemini AI" : "Local OCR";
                 if (filled.length === 0) {
                     statusEl.textContent = `Scanned with ${engineLabel}, but couldn't confidently detect fields — please enter them manually.`;
                     statusEl.className = "scan-status warn";
+                } else if (matches.length > 0) {
+                    statusEl.textContent = `Scanned via ${engineLabel} — matching expense found below! Link it or save as new.`;
+                    statusEl.className = "scan-status ok";
                 } else if (data.warning) {
                     statusEl.textContent = `Autofilled ${filled.join(", ")} (${engineLabel}). Note: ${data.warning}`;
                     statusEl.className = "scan-status warn";

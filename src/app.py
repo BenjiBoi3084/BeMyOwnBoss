@@ -33,6 +33,7 @@ from src.data_manager import (
     add_expense,
     add_income,
     add_mileage,
+    attach_receipt_to_expense,
     bulk_set_daily_hours,
     calc_mileage_deduction,
     clear_all_data,
@@ -40,6 +41,7 @@ from src.data_manager import (
     delete_expense,
     delete_income,
     delete_mileage,
+    find_matching_unattached_expenses,
     get_daily_hours_map,
     get_gemini_api_key,
     get_irs_mileage_rate,
@@ -770,9 +772,39 @@ def handle_scan_receipt():
     api_key, _ = get_gemini_api_key()
     try:
         result = scan_receipt(file_bytes, file.filename, expense_cats, api_key=api_key)
+        matches = find_matching_unattached_expenses(
+            amount=result.get("amount"),
+            date_str=result.get("date", ""),
+            description=result.get("description", ""),
+            category=result.get("category", ""),
+        )
+        for m in matches:
+            m["date_display"] = format_us_date(m["date"])
+            m["amount_display"] = format_currency(m["amount"])
+        result["matched_expenses"] = matches
         return jsonify({"ok": True, **result})
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.route("/attach-receipt/<int:row_id>", methods=["POST"])
+def handle_attach_receipt(row_id: int):
+    receipt_file = request.files.get("receipt")
+    if not receipt_file or not receipt_file.filename:
+        flash("Please choose a receipt file to attach.", "error")
+        return _redirect_tab("expenses")
+
+    receipt_filename = save_receipt_file(receipt_file)
+    updated = attach_receipt_to_expense(row_id, receipt_filename)
+    if updated:
+        flash(
+            f"Linked receipt to existing expense: {format_us_date(updated['date'])} — "
+            f"{updated['category']} — {updated['description']} ({format_currency(updated['amount'])}).",
+            "success",
+        )
+    else:
+        flash("Could not find that expense to attach the receipt.", "error")
+    return _redirect_tab("expenses")
 
 
 @app.route("/settings/gemini-key", methods=["POST"])
