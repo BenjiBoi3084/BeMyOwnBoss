@@ -139,12 +139,24 @@ def delete_expense(row_index: int) -> bool:
     return False
 
 
-def attach_receipt_to_expense(row_index: int, receipt_filename: str) -> dict | None:
-    """Attach a saved receipt filename to an existing logged expense row."""
+def attach_receipt_to_expense(row_index: int, receipt_filename: str, remove_old_file: bool = False) -> dict | None:
+    """Attach (or replace) a saved receipt filename on an existing logged expense row."""
     df = load_expenses()
     if 0 <= row_index < len(df):
+        old_filename = str(df.at[row_index, "receipt_filename"]).strip()
         df.at[row_index, "receipt_filename"] = receipt_filename
         df.to_csv(EXPENSES_CSV, index=False)
+
+        if remove_old_file and old_filename and old_filename != receipt_filename:
+            still_used = (df["receipt_filename"].astype(str).str.strip() == old_filename).any()
+            if not still_used:
+                old_path = os.path.join(RECEIPTS_DIR, os.path.basename(old_filename))
+                if os.path.isfile(old_path):
+                    try:
+                        os.remove(old_path)
+                    except OSError:
+                        pass
+
         row = df.iloc[row_index]
         return {
             "id": int(row_index),
@@ -153,8 +165,26 @@ def attach_receipt_to_expense(row_index: int, receipt_filename: str) -> dict | N
             "description": str(row["description"]),
             "amount": float(row["amount"]),
             "receipt_filename": str(row["receipt_filename"]),
+            "replaced_receipt": old_filename if (old_filename and old_filename != receipt_filename) else "",
         }
     return None
+
+
+MERCHANT_ALIAS_GROUPS = (
+    {"murphy", "walmart"},
+    {"bucee", "bucees", "buc"},
+    {"love", "loves"},
+    {"oreilly", "reilly"},
+    {"att", "at"},
+)
+
+
+def _expand_merchant_tokens(tokens: set[str]) -> set[str]:
+    expanded = set(tokens)
+    for group in MERCHANT_ALIAS_GROUPS:
+        if expanded & group:
+            expanded.update(group)
+    return expanded
 
 
 def find_matching_unattached_expenses(
@@ -163,8 +193,13 @@ def find_matching_unattached_expenses(
     description: str = "",
     category: str = "",
     max_day_diff: int = 7,
+    include_attached: bool = False,
 ) -> list[dict]:
-    """Find logged expenses with no receipt saved that closely match a scanned receipt."""
+    """Find logged expenses that closely match a scanned receipt.
+
+    By default only returns expenses with no receipt saved. Set include_attached=True
+    to also match expenses that already have a receipt (e.g., to replace a photo with a scan).
+    """
     if amount is None or amount <= 0:
         return []
 
@@ -173,20 +208,24 @@ def find_matching_unattached_expenses(
         return []
 
     scan_dt = None
+    swapped_scan_dt = None
     if date_str:
         try:
             scan_dt = datetime.strptime(date_str.strip(), "%Y-%m-%d").date()
+            if scan_dt.day <= 12 and scan_dt.month != scan_dt.day:
+                swapped_scan_dt = datetime(scan_dt.year, scan_dt.day, scan_dt.month).date()
         except ValueError:
             scan_dt = None
 
-    scan_tokens = {
-        tok for tok in re.findall(r"[a-z0-9]+", (description or "").lower()) if len(tok) >= 2
-    }
+    scan_tokens = _expand_merchant_tokens(
+        {tok for tok in re.findall(r"[a-z0-9]+", (description or "").lower()) if len(tok) >= 2}
+    )
     scan_cat = (category or "").strip().lower()
 
     candidates: list[tuple[int, str, dict]] = []
     for idx, row in df.iterrows():
-        if str(row["receipt_filename"]).strip():
+        existing_receipt = str(row["receipt_filename"]).strip()
+        if existing_receipt and not include_attached:
             continue
         row_amt = round(float(row["amount"]), 2)
         if abs(row_amt - round(float(amount), 2)) > 0.01:
@@ -194,19 +233,28 @@ def find_matching_unattached_expenses(
 
         row_date_str = str(row["date"]).strip()
         day_diff = None
+        date_swapped = False
         score = 0
 
         if scan_dt and row_date_str:
             try:
                 row_dt = datetime.strptime(row_date_str, "%Y-%m-%d").date()
                 day_diff = abs((row_dt - scan_dt).days)
+                if day_diff > max_day_diff and swapped_scan_dt is not None:
+                    swap_diff = abs((row_dt - swapped_scan_dt).days)
+                    if swap_diff <= 1:
+                        # Likely MM/DD vs DD/MM swap — surface for review (not exact auto-link)
+                        day_diff = swap_diff + 100
+                        date_swapped = True
             except ValueError:
                 day_diff = None
 
         if day_diff is not None:
-            if day_diff > max_day_diff:
+            if not date_swapped and day_diff > max_day_diff:
                 continue
-            if day_diff == 0:
+            if date_swapped:
+                score += 65
+            elif day_diff == 0:
                 score += 100
             elif day_diff <= 1:
                 score += 85
@@ -217,7 +265,9 @@ def find_matching_unattached_expenses(
 
         row_cat = str(row["category"]).strip().lower()
         row_desc = str(row["description"]).strip()
-        row_tokens = {tok for tok in re.findall(r"[a-z0-9]+", row_desc.lower()) if len(tok) >= 2}
+        row_tokens = _expand_merchant_tokens(
+            {tok for tok in re.findall(r"[a-z0-9]+", row_desc.lower()) if len(tok) >= 2}
+        )
 
         cat_match = bool(scan_cat and row_cat == scan_cat)
         token_overlap = bool(scan_tokens and row_tokens and (
@@ -229,6 +279,9 @@ def find_matching_unattached_expenses(
             score += 20
         if token_overlap:
             score += 25
+        # Prefer unattached expenses slightly over already-attached ones on tie
+        if not existing_receipt:
+            score += 5
 
         # If we had no usable date, require at least category or merchant similarity
         if day_diff is None and not (cat_match or token_overlap):
@@ -244,9 +297,12 @@ def find_matching_unattached_expenses(
                     "category": str(row["category"]).strip(),
                     "description": row_desc,
                     "amount": row_amt,
-                    "day_diff": day_diff,
+                    "day_diff": None if date_swapped else day_diff,
+                    "date_swapped": date_swapped,
                     "cat_match": cat_match,
                     "token_overlap": token_overlap,
+                    "has_receipt": bool(existing_receipt),
+                    "existing_receipt": existing_receipt,
                 },
             )
         )

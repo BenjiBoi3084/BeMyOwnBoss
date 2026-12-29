@@ -4,5 +4,6 @@ openpyxl
 plotly
 pillow
 pillow-heif
+pypdf
 rapidocr-onnxruntime
 google-genai

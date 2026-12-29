@@ -333,6 +333,22 @@ def dashboard():
     gemini_model_labels = {mid: label.split(" (")[0] for mid, label in GEMINI_VISION_MODELS}
     active_gemini_model_short = gemini_model_labels.get(scanner_prefs["gemini_model"], scanner_prefs["gemini_model"])
 
+    expenses_picker = [
+        {
+            "id": r["id"],
+            "date": r["date"],
+            "date_display": format_us_date(r["date"]),
+            "category": r["category"],
+            "description": r["description"],
+            "amount": r["amount"],
+            "amount_display": format_currency(r["amount"]),
+            "has_receipt": bool(r["receipt_filename"]),
+        }
+        for r in expenses_rows
+    ]
+    # Unattached expenses first (newest first), then already-attached expenses (newest first)
+    expenses_picker.sort(key=lambda r: (1 if r["has_receipt"] else 0))
+
     return render_template(
         "dashboard.html",
         active_tab=active_tab,
@@ -345,6 +361,7 @@ def dashboard():
         fallback_to_ocr=scanner_prefs["fallback_to_ocr"],
         bulk_status=bulk_status,
         bulk_status_json=json.dumps(bulk_status),
+        expenses_picker_json=json.dumps(expenses_picker),
         today=datetime.now().strftime("%Y-%m-%d"),
         default_sunday=most_recent_sunday(),
         latest_odometer=latest_odometer,
@@ -842,10 +859,11 @@ def handle_attach_receipt(row_id: int):
         return _redirect_tab("expenses")
 
     receipt_filename = save_receipt_file(receipt_file)
-    updated = attach_receipt_to_expense(row_id, receipt_filename)
+    updated = attach_receipt_to_expense(row_id, receipt_filename, remove_old_file=True)
     if updated:
+        verb = "Replaced receipt on" if updated.get("replaced_receipt") else "Linked receipt to"
         flash(
-            f"Linked receipt to existing expense: {format_us_date(updated['date'])} — "
+            f"{verb} existing expense: {format_us_date(updated['date'])} — "
             f"{updated['category']} — {updated['description']} ({format_currency(updated['amount'])}).",
             "success",
         )
@@ -909,6 +927,8 @@ def handle_bulk_receipts_upload():
     gemini_model = req_model if req_model in GEMINI_VISION_MODEL_IDS else prefs["gemini_model"]
     fallback_to_ocr = request.form.get("fallback_to_ocr") in ("on", "true", "1", "yes")
     skip_duplicates = request.form.get("skip_duplicates", "1") in ("on", "true", "1", "yes")
+    split_multipage_pdf = request.form.get("split_multipage_pdf", "1") in ("on", "true", "1", "yes")
+    replace_existing = request.form.get("replace_existing", "0") in ("on", "true", "1", "yes")
     auto_start = request.form.get("auto_start", "1") != "0"
 
     try:
@@ -924,7 +944,7 @@ def handle_bulk_receipts_upload():
         return _redirect_tab("expenses")
 
     save_scanner_preferences(engine=engine, fallback_to_ocr=fallback_to_ocr, gemini_model=gemini_model)
-    added, skipped_dups = bulk_scanner.enqueue_files(
+    added, skipped_dups, split_pages = bulk_scanner.enqueue_files(
         valid_files,
         engine=engine,
         fallback_to_ocr=fallback_to_ocr,
@@ -932,6 +952,8 @@ def handle_bulk_receipts_upload():
         auto_start=auto_start,
         gemini_model=gemini_model,
         skip_duplicates=skip_duplicates,
+        split_multipage_pdf=split_multipage_pdf,
+        replace_existing=replace_existing,
     )
     if is_fetch:
         return jsonify(
@@ -939,6 +961,7 @@ def handle_bulk_receipts_upload():
                 "ok": True,
                 "added": added,
                 "skipped_duplicates": skipped_dups,
+                "split_pages": split_pages,
                 "status": _decorate_bulk_status(bulk_scanner.get_status(refresh_matches=False)),
             }
         )
@@ -949,8 +972,13 @@ def handle_bulk_receipts_upload():
         flash("No non-empty receipt files were queued.", "error")
     else:
         mode_name = "Gemini AI" if engine == "gemini" else "Local OCR"
-        skip_note = f" ({skipped_dups} already-scanned duplicate(s) skipped)" if skipped_dups else ""
-        flash(f"Queued {added} receipt(s) for background scanning ({mode_name}){skip_note}.", "success")
+        notes = []
+        if split_pages > 0:
+            notes.append(f"split multi-page PDF into {split_pages} pages")
+        if skipped_dups:
+            notes.append(f"{skipped_dups} duplicate(s) skipped")
+        extra = f" ({'; '.join(notes)})" if notes else ""
+        flash(f"Queued {added} receipt(s) for background scanning ({mode_name}){extra}.", "success")
     return _redirect_tab("expenses")
 
 
@@ -974,6 +1002,10 @@ def handle_bulk_receipts_resume():
     fallback = None
     if fb_raw is not None:
         fallback = fb_raw if isinstance(fb_raw, bool) else str(fb_raw).lower() in ("1", "true", "on", "yes")
+    rep_raw = data.get("replace_existing")
+    replace_existing = None
+    if rep_raw is not None:
+        replace_existing = rep_raw if isinstance(rep_raw, bool) else str(rep_raw).lower() in ("1", "true", "on", "yes")
     delay_raw = data.get("delay_seconds")
     delay = int(delay_raw) if delay_raw is not None and str(delay_raw).isdigit() else None
     if engine in ("gemini", "local_ocr") or fallback is not None or gemini_model:
@@ -985,6 +1017,7 @@ def handle_bulk_receipts_resume():
                 fallback_to_ocr=fallback,
                 delay_seconds=delay,
                 gemini_model=gemini_model,
+                replace_existing=replace_existing,
             )
         )
     )
@@ -1009,6 +1042,12 @@ def handle_bulk_receipts_rescan():
         if isinstance(fb_raw, bool)
         else (str(fb_raw).lower() in ("1", "true", "on", "yes") if fb_raw is not None else prefs["fallback_to_ocr"])
     )
+    rep_raw = data.get("replace_existing")
+    replace_existing = (
+        rep_raw
+        if isinstance(rep_raw, bool)
+        else (str(rep_raw).lower() in ("1", "true", "on", "yes") if rep_raw is not None else None)
+    )
     delay_raw = data.get("delay_seconds")
     delay = int(delay_raw) if delay_raw is not None and str(delay_raw).isdigit() else None
 
@@ -1023,6 +1062,7 @@ def handle_bulk_receipts_rescan():
         fallback_to_ocr=fallback,
         delay_seconds=delay,
         gemini_model=gemini_model,
+        replace_existing=replace_existing,
     )
     if requeued == 0:
         return jsonify({"ok": False, "error": "No eligible review receipts found to re-scan."}), 400

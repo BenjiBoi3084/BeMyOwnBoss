@@ -18,7 +18,7 @@ if [ ! -x ".venv/bin/python" ]; then
     "${PYTHON_BIN}" -m venv .venv
 fi
 
-if ! .venv/bin/python -c "import flask, pandas, openpyxl, plotly, PIL, pillow_heif, rapidocr_onnxruntime, google.genai" >/dev/null 2>&1; then
+if ! .venv/bin/python -c "import flask, pandas, openpyxl, plotly, PIL, pillow_heif, pypdf, rapidocr_onnxruntime, google.genai" >/dev/null 2>&1; then
     echo "Installing required packages (this only happens once and may take a minute)..."
     .venv/bin/pip install -r requirements.txt
 fi

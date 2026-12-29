@@ -25,7 +25,7 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 echo Checking required packages...
-".venv\Scripts\python.exe" -c "import flask, pandas, openpyxl, plotly, PIL, pillow_heif, rapidocr_onnxruntime, google.genai" >nul 2>&1
+".venv\Scripts\python.exe" -c "import flask, pandas, openpyxl, plotly, PIL, pillow_heif, pypdf, rapidocr_onnxruntime, google.genai" >nul 2>&1
 if errorlevel 1 (
     echo Installing required packages ^(this only happens once and may take a minute^)...
     ".venv\Scripts\pip.exe" install -r requirements.txt

@@ -455,6 +455,9 @@
         .filter-bar-4 {
             grid-template-columns: 1.5fr 1fr 1fr auto;
         }
+        .filter-bar-expenses {
+            grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
+        }
         .filter-bar input, .filter-bar select {
             padding: 7px 9px;
             font-size: 0.82rem;
@@ -959,6 +962,15 @@
             min-width: 195px;
             max-width: 240px;
         }
+        .pick-expense-wrap {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            margin-top: 6px;
+        }
+        .pick-expense-wrap.hidden {
+            display: none;
+        }
         .auto-linked-details {
             margin-top: 14px;
             background: var(--bg);
@@ -989,7 +1001,7 @@
             }
         }
         @media (max-width: 720px) {
-            .filter-bar, .filter-bar-4 {
+            .filter-bar, .filter-bar-4, .filter-bar-expenses {
                 grid-template-columns: 1fr 1fr;
             }
         }
@@ -1704,7 +1716,7 @@
                         <a href="{{ url_for('export_expenses') }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
                     </div>
                     {% if expenses_rows %}
-                        <div class="filter-bar">
+                        <div class="filter-bar filter-bar-expenses">
                             <div class="form-group">
                                 <label for="filter-search">Search</label>
                                 <input id="filter-search" type="text" placeholder="Description..." oninput="filterExpenses()">
@@ -1716,6 +1728,14 @@
                                     {% for cat in expense_categories %}
                                         <option value="{{ cat }}">{{ cat }}</option>
                                     {% endfor %}
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="filter-receipt">Receipt</label>
+                                <select id="filter-receipt" onchange="filterExpenses()">
+                                    <option value="">All Receipts</option>
+                                    <option value="missing">Missing Receipt</option>
+                                    <option value="attached">Has Receipt</option>
                                 </select>
                             </div>
                             <div class="form-group">
@@ -1733,6 +1753,10 @@
                             <span id="filter-total">Filtered Total: {{ total_expenses | currency }}</span>
                         </div>
                         <div class="table-scroll">
+                            <form id="row-receipt-form" method="POST" enctype="multipart/form-data" class="hidden">
+                                <input type="hidden" name="active_tab" value="expenses">
+                                <input id="row-receipt-input" type="file" name="receipt" accept="image/*,.heic,.heif,.pdf" onchange="submitRowReceiptUpload()">
+                            </form>
                             <table id="expenses-table">
                                 <thead>
                                     <tr>
@@ -1751,13 +1775,19 @@
                                             data-category="{{ row.category }}"
                                             data-description="{{ (row.date ~ ' ' ~ (row.date | us_date) ~ ' ' ~ row.description) | lower }}"
                                             data-amount="{{ row.amount }}"
+                                            data-has-receipt="{{ '1' if row.receipt_filename else '0' }}"
                                         >
                                             <td>{{ row.date | us_date }}</td>
                                             <td><span class="badge">{{ row.category }}</span></td>
                                             <td>
                                                 {{ row.description }}
+                                                <br>
                                                 {% if row.receipt_filename %}
-                                                    <br><a class="receipt-link" href="{{ url_for('serve_receipt', filename=row.receipt_filename) }}" target="_blank">View receipt</a>
+                                                    <a class="receipt-link" href="{{ url_for('serve_receipt', filename=row.receipt_filename) }}" target="_blank">View receipt</a>
+                                                    <span class="mono"> &middot; </span>
+                                                    <button type="button" class="receipt-link" style="background:none;border:none;padding:0;cursor:pointer;font-size:inherit;" onclick="triggerRowReceiptUpload({{ row.id }})">Replace</button>
+                                                {% else %}
+                                                    <button type="button" class="receipt-link" style="background:none;border:none;padding:0;cursor:pointer;font-size:inherit;opacity:0.75;" onclick="triggerRowReceiptUpload({{ row.id }})">+ Attach receipt</button>
                                                 {% endif %}
                                             </td>
                                             <td class="negative">{{ row.amount | currency }}</td>
@@ -1831,9 +1861,17 @@
                         <input id="bulk-fallback-check" type="checkbox" name="fallback_to_ocr" {{ 'checked' if fallback_to_ocr else '' }}>
                         Fallback to Local OCR if Gemini API fails or hits daily quota (uncheck to pause cleanly on quota limit so you can switch models or resume later)
                     </label>
-                    <label class="checkbox-row" style="margin-bottom: 4px;">
+                    <label class="checkbox-row" style="margin-bottom: 6px;">
+                        <input id="bulk-split-pdf-check" type="checkbox" name="split_multipage_pdf" checked>
+                        Split multi-page PDFs (1 page = 1 receipt — ideal for iPhone Files / scanner batches)
+                    </label>
+                    <label class="checkbox-row" style="margin-bottom: 6px;">
                         <input id="bulk-skip-dups-check" type="checkbox" name="skip_duplicates" checked>
                         Skip already-scanned or already-matched receipts (saves API tokens when re-selecting a folder)
+                    </label>
+                    <label class="checkbox-row" style="margin-bottom: 4px;">
+                        <input id="bulk-replace-existing-check" type="checkbox" name="replace_existing" {{ 'checked' if bulk_status.replace_existing else '' }}>
+                        Allow replacing existing receipts on match (e.g., upgrade old receipt photos to clean scans)
                     </label>
                     <div id="bulk-upload-warning" class="scan-status warn hidden"></div>
                 </form>
@@ -1906,6 +1944,7 @@
         const EXPENSE_CATEGORIES_LIST = {{ expense_categories | tojson }};
         const TODAY_ISO = {{ today | tojson }};
         const GEMINI_CONFIGURED = {{ 'true' if gemini_configured else 'false' }};
+        const ALL_EXPENSES_PICKER = {{ expenses_picker_json | safe }};
         let currentBulkStatus = {{ bulk_status_json | safe }};
         let lastReviewSignature = "";
         let bulkPollTimer = null;
@@ -2176,6 +2215,7 @@
         function filterExpenses() {
             const search = (document.getElementById("filter-search")?.value || "").trim().toLowerCase();
             const category = document.getElementById("filter-category")?.value || "";
+            const receiptFilter = document.getElementById("filter-receipt")?.value || "";
             const fromDate = document.getElementById("filter-from")?.value || "";
             const toDate = document.getElementById("filter-to")?.value || "";
 
@@ -2188,13 +2228,17 @@
                 const rowCat = row.dataset.category || "";
                 const rowDesc = row.dataset.description || "";
                 const rowAmt = parseFloat(row.dataset.amount || "0");
+                const hasReceipt = row.dataset.hasReceipt === "1";
 
                 const matchesSearch = !search || rowDesc.includes(search) || rowCat.toLowerCase().includes(search);
                 const matchesCat = !category || rowCat === category;
+                const matchesReceipt = !receiptFilter
+                    || (receiptFilter === "missing" && !hasReceipt)
+                    || (receiptFilter === "attached" && hasReceipt);
                 const matchesFrom = !fromDate || rowDate >= fromDate;
                 const matchesTo = !toDate || rowDate <= toDate;
 
-                if (matchesSearch && matchesCat && matchesFrom && matchesTo) {
+                if (matchesSearch && matchesCat && matchesReceipt && matchesFrom && matchesTo) {
                     row.style.display = "";
                     visibleCount++;
                     filteredTotal += rowAmt;
@@ -2212,7 +2256,7 @@
         }
 
         function clearExpenseFilters() {
-            ["filter-search", "filter-category", "filter-from", "filter-to"].forEach((id) => {
+            ["filter-search", "filter-category", "filter-receipt", "filter-from", "filter-to"].forEach((id) => {
                 const el = document.getElementById(id);
                 if (el) el.value = "";
             });
@@ -2385,6 +2429,23 @@
             container.className = "scan-matches";
         }
 
+        function triggerRowReceiptUpload(rowId) {
+            const form = document.getElementById("row-receipt-form");
+            const input = document.getElementById("row-receipt-input");
+            if (!form || !input) return;
+            form.action = `/attach-receipt/${rowId}`;
+            input.value = "";
+            input.click();
+        }
+
+        function submitRowReceiptUpload() {
+            const form = document.getElementById("row-receipt-form");
+            const input = document.getElementById("row-receipt-input");
+            if (form && input && input.files && input.files.length > 0) {
+                form.submit();
+            }
+        }
+
         async function attachScannedReceipt(rowId, btn) {
             const fileInput = document.getElementById("exp-receipt");
             const statusEl = document.getElementById("scan-status");
@@ -2555,6 +2616,8 @@
             const geminiModel = document.getElementById("bulk-model-select")?.value || "";
             const fallback = document.getElementById("bulk-fallback-check")?.checked ? "on" : "off";
             const skipDups = document.getElementById("bulk-skip-dups-check")?.checked ? "on" : "off";
+            const splitPdf = document.getElementById("bulk-split-pdf-check")?.checked ? "on" : "off";
+            const replaceExisting = document.getElementById("bulk-replace-existing-check")?.checked ? "on" : "off";
             const delay = document.getElementById("bulk-delay-select")?.value || "6";
 
             if (warnEl) {
@@ -2569,6 +2632,7 @@
 
             let uploadedCount = 0;
             let skippedDupCount = 0;
+            let splitPageCount = 0;
             const unreadable = [];
 
             try {
@@ -2594,6 +2658,8 @@
                     fd.append("gemini_model", geminiModel);
                     fd.append("fallback_to_ocr", fallback);
                     fd.append("skip_duplicates", skipDups);
+                    fd.append("split_multipage_pdf", splitPdf);
+                    fd.append("replace_existing", replaceExisting);
                     fd.append("delay_seconds", delay);
                     fd.append("auto_start", "0");
 
@@ -2609,9 +2675,13 @@
                     }
                     uploadedCount += data.added || 0;
                     skippedDupCount += data.skipped_duplicates || 0;
+                    splitPageCount += data.split_pages || 0;
                 }
 
                 const noticeParts = [];
+                if (splitPageCount > 0) {
+                    noticeParts.push(`Split multi-page PDF into ${splitPageCount} separate receipt page${splitPageCount === 1 ? "" : "s"}.`);
+                }
                 if (skippedDupCount > 0) {
                     noticeParts.push(`Skipped ${skippedDupCount} already-scanned or matched receipt${skippedDupCount === 1 ? "" : "s"} (0 API tokens used).`);
                 }
@@ -2647,13 +2717,72 @@
             return Boolean(sc.amount && Number(sc.amount) > 0 && sc.description);
         }
 
+        function buildExpensePickerOptions(queryStr) {
+            const q = String(queryStr || "").trim().toLowerCase();
+            const list = q
+                ? ALL_EXPENSES_PICKER.filter((e) => {
+                    const hay = `${e.date} ${e.date_display} ${e.category} ${e.description} ${e.amount} ${e.amount_display}`.toLowerCase();
+                    return hay.includes(q);
+                })
+                : ALL_EXPENSES_PICKER;
+
+            if (list.length === 0) {
+                return '<option value="">No matching expenses</option>';
+            }
+            const opts = list.map((e) => {
+                const tag = e.has_receipt ? " [replaces receipt]" : "";
+                const label = `${e.date_display} · ${e.category} · ${e.description} (${e.amount_display})${tag}`;
+                return `<option value="${e.id}">${escapeHtml(label)}</option>`;
+            }).join("");
+            return `<option value="">-- Choose an expense (${list.length}) --</option>${opts}`;
+        }
+
+        function filterRowExpensePicker(inputEl) {
+            const wrap = inputEl.closest(".pick-expense-wrap");
+            const sel = wrap?.querySelector(".bulk-row-pick-expense");
+            if (!sel) return;
+            const prevVal = sel.value;
+            sel.innerHTML = buildExpensePickerOptions(inputEl.value);
+            if (prevVal && Array.from(sel.options).some((o) => o.value === prevVal)) {
+                sel.value = prevVal;
+            } else if (inputEl.value.trim() && sel.options.length === 2) {
+                // Auto-select when filter narrows down to a single expense
+                sel.selectedIndex = 1;
+                const tr = inputEl.closest("tr");
+                const cb = tr?.querySelector(".bulk-row-check");
+                if (cb) cb.checked = true;
+            }
+        }
+
+        function onRowExpensePicked(selectEl) {
+            if (selectEl.value) {
+                const tr = selectEl.closest("tr");
+                const cb = tr?.querySelector(".bulk-row-check");
+                if (cb) cb.checked = true;
+            }
+        }
+
         function updateBulkRowInputs(selectEl) {
             const tr = selectEl.closest("tr");
             if (!tr) return;
-            const isAdd = selectEl.value === "add";
+            const val = selectEl.value;
+            const isAdd = val === "add";
+            const isPick = val === "pick";
             tr.querySelectorAll(".review-edit-field").forEach((el) => {
                 el.disabled = !isAdd;
             });
+            const pickWrap = tr.querySelector(".pick-expense-wrap");
+            if (pickWrap) {
+                pickWrap.classList.toggle("hidden", !isPick);
+                if (isPick) {
+                    const sel = pickWrap.querySelector(".bulk-row-pick-expense");
+                    if (sel && sel.options.length === 0) {
+                        sel.innerHTML = buildExpensePickerOptions("");
+                    }
+                    const searchEl = pickWrap.querySelector(".bulk-row-pick-search");
+                    if (searchEl) searchEl.focus();
+                }
+            }
         }
 
         function toggleSelectAllReview(checked) {
@@ -2708,7 +2837,8 @@
 
                 const matchOpts = matches.map((m) => {
                     const diffLabel = m.day_diff === 0 ? "exact day" : (m.day_diff === 1 ? "1d apart" : (m.day_diff !== null && m.day_diff !== undefined ? `${m.day_diff}d apart` : ""));
-                    const label = `Link → ${m.date_display} · ${m.description} (${m.amount_display}${diffLabel ? ", " + diffLabel : ""})`;
+                    const prefix = m.has_receipt ? "Replace receipt →" : "Link →";
+                    const label = `${prefix} ${m.date_display} · ${m.description} (${m.amount_display}${diffLabel ? ", " + diffLabel : ""})`;
                     return `<option value="link:${m.id}" ${defaultAction === `link:${m.id}` ? "selected" : ""}>${escapeHtml(label)}</option>`;
                 }).join("");
 
@@ -2735,9 +2865,14 @@
                         <td>
                             <select class="review-input review-action bulk-row-action" onchange="updateBulkRowInputs(this)">
                                 ${matchOpts}
+                                <option value="pick">Link to Specific Expense...</option>
                                 <option value="add" ${isAdd ? "selected" : ""}>Add as New Expense</option>
                                 <option value="skip">Skip / Dismiss</option>
                             </select>
+                            <div class="pick-expense-wrap hidden">
+                                <input type="text" class="review-input bulk-row-pick-search" placeholder="Search date, store, or $..." oninput="filterRowExpensePicker(this)">
+                                <select class="review-input review-action bulk-row-pick-expense" onchange="onRowExpensePicked(this)"></select>
+                            </div>
                         </td>
                         <td><input type="date" class="review-input review-date review-edit-field bulk-row-date" value="${escapeHtml(sc.date || TODAY_ISO)}" ${isAdd ? "" : "disabled"}></td>
                         <td><select class="review-input review-cat review-edit-field bulk-row-cat" ${isAdd ? "" : "disabled"}>${catOpts}</select></td>
@@ -2805,7 +2940,8 @@
                     autoSum.textContent = `Auto-Linked Exact Matches (${autoLinked.length})`;
                     autoList.innerHTML = autoLinked.map((it) => {
                         const le = it.linked_expense;
-                        return `<li><strong>${escapeHtml(it.original_filename)}</strong> &rarr; ${escapeHtml(le.date_display)} &middot; ${escapeHtml(le.category)} &middot; ${escapeHtml(le.description)} (${escapeHtml(le.amount_display)})</li>`;
+                        const repNote = le.replaced_receipt ? ' <span class="hours-tag">replaced old receipt</span>' : "";
+                        return `<li><strong>${escapeHtml(it.original_filename)}</strong> &rarr; ${escapeHtml(le.date_display)} &middot; ${escapeHtml(le.category)} &middot; ${escapeHtml(le.description)} (${escapeHtml(le.amount_display)})${repNote}</li>`;
                     }).join("");
                 } else {
                     autoWrap.classList.add("hidden");
@@ -2844,11 +2980,12 @@
             const engine = document.getElementById("bulk-engine-select")?.value;
             const gemini_model = document.getElementById("bulk-model-select")?.value;
             const fallback = document.getElementById("bulk-fallback-check")?.checked;
+            const replace_existing = document.getElementById("bulk-replace-existing-check")?.checked;
             const delay = document.getElementById("bulk-delay-select")?.value;
             const resp = await fetch("/bulk-receipts/resume", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ engine, gemini_model, fallback_to_ocr: fallback, delay_seconds: delay })
+                body: JSON.stringify({ engine, gemini_model, fallback_to_ocr: fallback, replace_existing, delay_seconds: delay })
             });
             if (resp.ok) {
                 renderBulkStatus(await resp.json());
@@ -2860,6 +2997,7 @@
             const engine = onlyOcr ? "gemini" : selectedEngine;
             const gemini_model = document.getElementById("bulk-model-select")?.value || "";
             const fallback = document.getElementById("bulk-fallback-check")?.checked;
+            const replace_existing = document.getElementById("bulk-replace-existing-check")?.checked;
             const delay = document.getElementById("bulk-delay-select")?.value;
 
             let itemIds = [];
@@ -2891,6 +3029,7 @@
                     engine,
                     gemini_model,
                     fallback_to_ocr: fallback,
+                    replace_existing,
                     delay_seconds: delay
                 })
             });
@@ -2926,6 +3065,18 @@
                     decisions.push({ item_id: itemId, action: "skip" });
                 } else if (actionVal.startsWith("link:")) {
                     const expId = parseInt(actionVal.slice(5), 10);
+                    decisions.push({ item_id: itemId, action: "link", expense_id: expId });
+                } else if (actionVal === "pick") {
+                    const pickSel = row.querySelector(".bulk-row-pick-expense");
+                    const expId = parseInt(pickSel?.value || "", 10);
+                    if (Number.isNaN(expId)) {
+                        if (approveAll) {
+                            continue;
+                        }
+                        alert("Please select a specific expense for each row set to 'Link to Specific Expense...'.");
+                        pickSel?.focus();
+                        return;
+                    }
                     decisions.push({ item_id: itemId, action: "link", expense_id: expId });
                 } else {
                     const dateVal = row.querySelector(".bulk-row-date")?.value || "";

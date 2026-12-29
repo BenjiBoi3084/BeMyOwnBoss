@@ -49,6 +49,7 @@ class BulkReceiptManager:
             "engine": prefs["engine"],
             "gemini_model": prefs["gemini_model"],
             "fallback_to_ocr": prefs["fallback_to_ocr"],
+            "replace_existing": False,
             "delay_seconds": 6,
             "message": "",
             "known_hashes": [],
@@ -192,6 +193,50 @@ class BulkReceiptManager:
             if len(hashes) > 5000:
                 del hashes[: len(hashes) - 5000]
 
+    def _split_pdf_if_multipage(
+        self, dest_path: str, orig_name: str, q_dir: str
+    ) -> list[tuple[str, str, str, str]]:
+        """Split a multi-page PDF into single-page PDFs in q_dir.
+
+        Returns a list of (item_id, page_orig_name, page_queue_filename, page_dest_path).
+        If single-page or not splittable, returns an empty list so caller treats it as a single file.
+        """
+        if not orig_name.lower().endswith(".pdf"):
+            return []
+        try:
+            from pypdf import PdfReader, PdfWriter
+
+            reader = PdfReader(dest_path)
+            num_pages = len(reader.pages)
+            if num_pages <= 1:
+                return []
+
+            stem = os.path.splitext(orig_name)[0]
+            pad = max(2, len(str(num_pages)))
+            pages_out: list[tuple[str, str, str, str]] = []
+            for page_idx, page in enumerate(reader.pages, start=1):
+                page_orig_name = f"{stem}_p{page_idx:0{pad}d}.pdf"
+                safe_page = re.sub(r"[^A-Za-z0-9._-]", "_", page_orig_name)
+                page_item_id = uuid.uuid4().hex[:10]
+                page_q_name = f"{page_item_id}_{safe_page}"
+                page_dest = os.path.join(q_dir, page_q_name)
+
+                writer = PdfWriter()
+                writer.add_page(page)
+                with open(page_dest, "wb") as out_f:
+                    writer.write(out_f)
+
+                pages_out.append((page_item_id, page_orig_name, page_q_name, page_dest))
+
+            try:
+                os.remove(dest_path)
+            except OSError:
+                pass
+            return pages_out
+        except Exception as exc:
+            print(f"[BulkScan] Could not split PDF {orig_name}: {exc}", flush=True)
+            return []
+
     def enqueue_files(
         self,
         file_storages: list,
@@ -201,14 +246,19 @@ class BulkReceiptManager:
         auto_start: bool = True,
         gemini_model: str | None = None,
         skip_duplicates: bool = True,
-    ) -> tuple[int, int]:
+        split_multipage_pdf: bool = True,
+        replace_existing: bool | None = None,
+    ) -> tuple[int, int, int]:
         """Save uploaded files into the local queue and optionally start background scanning.
 
-        Returns (added_count, skipped_duplicate_count).
+        Automatically splits multi-page PDFs (e.g., iPhone Files batch scans) into
+        individual single-page PDFs when split_multipage_pdf=True.
+        Returns (added_count, skipped_duplicate_count, split_page_count).
         """
         q_dir = self._queue_dir()
         added = 0
         skipped_dups = 0
+        split_pages = 0
         with self._lock:
             state = self._load_state_locked()
             if engine in ("gemini", "local_ocr"):
@@ -217,6 +267,8 @@ class BulkReceiptManager:
                 state["gemini_model"] = gemini_model
             if fallback_to_ocr is not None:
                 state["fallback_to_ocr"] = bool(fallback_to_ocr)
+            if replace_existing is not None:
+                state["replace_existing"] = bool(replace_existing)
             state["delay_seconds"] = max(0, min(60, int(delay_seconds)))
 
             known_hashes, known_names = (
@@ -236,34 +288,45 @@ class BulkReceiptManager:
                     self._remove_queue_file(queue_filename)
                     continue
 
-                file_hash = self._sha256_file(dest_path)
-                name_keys = self._normalize_receipt_name_keys(orig_name)
-                if skip_duplicates and (
-                    (file_hash and file_hash in known_hashes)
-                    or bool(name_keys & known_names)
-                ):
-                    self._remove_queue_file(queue_filename)
-                    skipped_dups += 1
-                    continue
+                candidates: list[tuple[str, str, str, str]] = []
+                if split_multipage_pdf and orig_name.lower().endswith(".pdf"):
+                    split_list = self._split_pdf_if_multipage(dest_path, orig_name, q_dir)
+                    if split_list:
+                        split_pages += len(split_list)
+                        candidates = split_list
 
-                if file_hash:
-                    known_hashes.add(file_hash)
-                known_names.update(name_keys)
+                if not candidates:
+                    candidates = [(item_id, orig_name, queue_filename, dest_path)]
 
-                state["items"].append(
-                    {
-                        "id": item_id,
-                        "original_filename": orig_name,
-                        "queue_filename": queue_filename,
-                        "file_hash": file_hash,
-                        "status": "queued",
-                        "scanned": {},
-                        "matched_expenses": [],
-                        "linked_expense": None,
-                        "error": "",
-                    }
-                )
-                added += 1
+                for c_id, c_orig, c_qname, c_path in candidates:
+                    file_hash = self._sha256_file(c_path)
+                    name_keys = self._normalize_receipt_name_keys(c_orig)
+                    if skip_duplicates and (
+                        (file_hash and file_hash in known_hashes)
+                        or bool(name_keys & known_names)
+                    ):
+                        self._remove_queue_file(c_qname)
+                        skipped_dups += 1
+                        continue
+
+                    if file_hash:
+                        known_hashes.add(file_hash)
+                    known_names.update(name_keys)
+
+                    state["items"].append(
+                        {
+                            "id": c_id,
+                            "original_filename": c_orig,
+                            "queue_filename": c_qname,
+                            "file_hash": file_hash,
+                            "status": "queued",
+                            "scanned": {},
+                            "matched_expenses": [],
+                            "linked_expense": None,
+                            "error": "",
+                        }
+                    )
+                    added += 1
 
             if added > 0:
                 total_queued = sum(1 for it in state["items"] if it["status"] == "queued")
@@ -271,7 +334,7 @@ class BulkReceiptManager:
                 self._save_state_locked()
                 if auto_start:
                     self._start_worker_locked()
-        return added, skipped_dups
+        return added, skipped_dups, split_pages
 
     def rescan_items(
         self,
@@ -281,6 +344,7 @@ class BulkReceiptManager:
         fallback_to_ocr: bool | None = None,
         delay_seconds: int | None = None,
         gemini_model: str | None = None,
+        replace_existing: bool | None = None,
     ) -> tuple[int, dict]:
         """Re-queue already uploaded Needs Review / Failed items for re-scanning without re-uploading."""
         wanted_ids = {str(i).strip() for i in (item_ids or []) if str(i).strip()}
@@ -293,6 +357,8 @@ class BulkReceiptManager:
                 state["gemini_model"] = gemini_model
             if fallback_to_ocr is not None:
                 state["fallback_to_ocr"] = bool(fallback_to_ocr)
+            if replace_existing is not None:
+                state["replace_existing"] = bool(replace_existing)
             if delay_seconds is not None:
                 state["delay_seconds"] = max(0, min(60, int(delay_seconds)))
 
@@ -358,6 +424,7 @@ class BulkReceiptManager:
         fallback_to_ocr: bool | None = None,
         delay_seconds: int | None = None,
         gemini_model: str | None = None,
+        replace_existing: bool | None = None,
     ) -> dict:
         with self._lock:
             state = self._load_state_locked()
@@ -367,6 +434,8 @@ class BulkReceiptManager:
                 state["gemini_model"] = gemini_model
             if fallback_to_ocr is not None:
                 state["fallback_to_ocr"] = bool(fallback_to_ocr)
+            if replace_existing is not None:
+                state["replace_existing"] = bool(replace_existing)
             if delay_seconds is not None:
                 state["delay_seconds"] = max(0, min(60, int(delay_seconds)))
             state["message"] = "Resuming bulk receipt scan..."
@@ -493,14 +562,17 @@ class BulkReceiptManager:
                 print(f"[BulkScan] Gemini error on {orig_name}: {exc}", flush=True)
                 if is_rate_limit_error(exc):
                     if is_daily_quota_error(exc):
-                        if fallback_to_ocr and mime != "application/pdf":
-                            fb = scan_receipt(file_bytes, orig_name, categories, api_key="", engine="local_ocr")
-                            fb["warning"] = "Gemini daily quota reached; fell back to Local OCR."
-                            fb["_quota_exhausted"] = True
-                            return fb, None
+                        if fallback_to_ocr:
+                            try:
+                                fb = scan_receipt(file_bytes, orig_name, categories, api_key="", engine="local_ocr")
+                                fb["warning"] = "Gemini daily quota reached; fell back to Local OCR."
+                                fb["_quota_exhausted"] = True
+                                return fb, None
+                            except Exception:
+                                pass
                         return (
                             None,
-                            "Gemini daily quota reached — paused cleanly. Click Resume tomorrow or switch to Local OCR.",
+                            "Gemini daily quota reached — paused cleanly. Switch models, click Resume tomorrow, or use Local OCR.",
                         )
                     if rate_retries < RATE_LIMIT_MAX_RETRIES:
                         rate_retries += 1
@@ -514,14 +586,17 @@ class BulkReceiptManager:
                         if self._stop_event.wait(RATE_LIMIT_RETRY_WAIT_SECONDS):
                             return None, "Paused by user."
                         continue
-                    if fallback_to_ocr and mime != "application/pdf":
-                        fb = scan_receipt(file_bytes, orig_name, categories, api_key="", engine="local_ocr")
-                        fb["warning"] = "Gemini rate/quota limit hit; fell back to Local OCR."
-                        fb["_quota_exhausted"] = True
-                        return fb, None
+                    if fallback_to_ocr:
+                        try:
+                            fb = scan_receipt(file_bytes, orig_name, categories, api_key="", engine="local_ocr")
+                            fb["warning"] = "Gemini rate/quota limit hit; fell back to Local OCR."
+                            fb["_quota_exhausted"] = True
+                            return fb, None
+                        except Exception:
+                            pass
                     return (
                         None,
-                        "Gemini rate/quota limit reached — paused cleanly. Click Resume later or switch to Local OCR.",
+                        "Gemini rate/quota limit reached — paused cleanly. Switch models or click Resume later.",
                     )
 
                 if is_service_unavailable_error(exc) and transient_retries < 1:
@@ -538,10 +613,13 @@ class BulkReceiptManager:
                     continue
 
                 # Non-rate-limit error (including timeout or repeated 503)
-                if fallback_to_ocr and mime != "application/pdf":
-                    fb = scan_receipt(file_bytes, orig_name, categories, api_key="", engine="local_ocr")
-                    fb["warning"] = f"Gemini unavailable ({exc}); fell back to Local OCR."
-                    return fb, None
+                if fallback_to_ocr:
+                    try:
+                        fb = scan_receipt(file_bytes, orig_name, categories, api_key="", engine="local_ocr")
+                        fb["warning"] = f"Gemini unavailable ({exc}); fell back to Local OCR."
+                        return fb, None
+                    except Exception:
+                        pass
                 raise
 
     def _run_worker(self) -> None:
@@ -560,6 +638,7 @@ class BulkReceiptManager:
                 engine = state.get("engine", "local_ocr")
                 gemini_model = state.get("gemini_model") or dm.get_scanner_preferences()["gemini_model"]
                 fallback_to_ocr = bool(state.get("fallback_to_ocr", True))
+                replace_existing = bool(state.get("replace_existing", False))
                 delay_seconds = int(state.get("delay_seconds", 6))
                 total_items = len(state["items"])
                 done_so_far = sum(1 for it in state["items"] if it["status"] != "queued")
@@ -642,6 +721,7 @@ class BulkReceiptManager:
                     date_str=result.get("date", ""),
                     description=result.get("description", ""),
                     category=result.get("category", ""),
+                    include_attached=replace_existing,
                 )
                 exact_match = self._find_exact_auto_match(matches)
 
@@ -663,7 +743,11 @@ class BulkReceiptManager:
 
                     if exact_match is not None:
                         saved_name = dm.save_receipt_from_path(full_path, orig_name)
-                        linked = dm.attach_receipt_to_expense(exact_match["id"], saved_name)
+                        linked = dm.attach_receipt_to_expense(
+                            exact_match["id"],
+                            saved_name,
+                            remove_old_file=bool(exact_match.get("has_receipt")),
+                        )
                         if linked is not None:
                             self._record_known_hash(state, target.get("file_hash", ""))
                             self._remove_queue_file(queue_filename)
@@ -735,7 +819,7 @@ class BulkReceiptManager:
                         errors.append(f"{orig_name}: invalid expense selection.")
                         continue
                     saved_name = dm.save_receipt_from_path(full_path, orig_name)
-                    linked = dm.attach_receipt_to_expense(exp_id, saved_name)
+                    linked = dm.attach_receipt_to_expense(exp_id, saved_name, remove_old_file=True)
                     if linked is None:
                         errors.append(f"{orig_name}: target expense no longer exists.")
                         continue
@@ -812,6 +896,7 @@ class BulkReceiptManager:
                         date_str=sc.get("date", ""),
                         description=sc.get("description", ""),
                         category=sc.get("category", ""),
+                        include_attached=bool(state.get("replace_existing", False)),
                     )
                     item_copy["matched_expenses"] = fresh_matches
                 items_out.append(item_copy)
@@ -822,6 +907,7 @@ class BulkReceiptManager:
                 "engine": state.get("engine", "local_ocr"),
                 "gemini_model": state.get("gemini_model") or dm.get_scanner_preferences()["gemini_model"],
                 "fallback_to_ocr": bool(state.get("fallback_to_ocr", True)),
+                "replace_existing": bool(state.get("replace_existing", False)),
                 "delay_seconds": int(state.get("delay_seconds", 6)),
                 "message": state.get("message", ""),
                 "counts": counts,

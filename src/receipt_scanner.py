@@ -217,12 +217,57 @@ def _parse_receipt_text(lines: list[str], categories: list[str]) -> dict:
     }
 
 
+def _scan_pdf_with_local_ocr(file_bytes: bytes, categories: list[str]) -> dict:
+    """Attempt free local reading of a single-page PDF via embedded scan image or text layer."""
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise ValueError(
+            "PDF receipt scanning requires a Gemini API key (or install pypdf for local PDF reading)."
+        ) from exc
+
+    reader = PdfReader(io.BytesIO(file_bytes))
+    if not reader.pages:
+        raise ValueError("Uploaded PDF has no pages.")
+
+    page = reader.pages[0]
+
+    # 1. Try embedded text layer first (digital bills/invoices like AT&T, Amazon)
+    extracted_text = (page.extract_text() or "").strip()
+    text_lines = [ln.strip() for ln in extracted_text.splitlines() if ln.strip()]
+    if len(text_lines) >= 3:
+        parsed = _parse_receipt_text(text_lines, categories)
+        if parsed.get("amount") or parsed.get("date"):
+            parsed["engine"] = "local_ocr"
+            parsed["warning"] = ""
+            return parsed
+
+    # 2. Try embedded scanned image (e.g., iPhone Files "Scan Documents" PDFs)
+    try:
+        page_images = list(page.images)
+    except Exception:
+        page_images = []
+
+    if page_images:
+        # Pick largest embedded image on the page
+        largest = max(page_images, key=lambda im: len(im.data))
+        return _scan_with_local_ocr(largest.data, largest.name or "page.jpg", categories)
+
+    if text_lines:
+        parsed = _parse_receipt_text(text_lines, categories)
+        parsed["engine"] = "local_ocr"
+        parsed["warning"] = ""
+        return parsed
+
+    raise ValueError(
+        "Could not read text from this PDF locally — use Gemini AI for best PDF accuracy."
+    )
+
+
 def _scan_with_local_ocr(file_bytes: bytes, filename: str, categories: list[str]) -> dict:
     mime = _guess_mime_type(filename)
     if mime == "application/pdf":
-        raise ValueError(
-            "PDF receipt scanning requires a Gemini API key (or upload a photo/screenshot of the receipt for free local OCR)."
-        )
+        return _scan_pdf_with_local_ocr(file_bytes, categories)
 
     import numpy as np
     from PIL import Image, ImageOps
@@ -257,12 +302,33 @@ def _scan_with_local_ocr(file_bytes: bytes, filename: str, categories: list[str]
     return parsed
 
 
+def _repair_us_date_year(date_str: str) -> str:
+    """Fix occasional AI misparse of US MM/DD/YY as 20MM-DD-YY (e.g., 05/03/26 -> 2005-03-26)."""
+    m = re.fullmatch(r"(20\d{2})-(\d{2})-(\d{2})", date_str)
+    if not m:
+        return date_str
+    year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    current_yr_2d = datetime.now().year % 100
+    # If year looks like 2001..2012 (actually a month) and day looks like 22..current_yr+1 (actually a 2-digit year)
+    if 2001 <= year <= 2012 and 22 <= day <= current_yr_2d + 1:
+        cand_year = 2000 + day
+        cand_month = year - 2000
+        cand_day = month
+        try:
+            return datetime(cand_year, cand_month, cand_day).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return date_str
+
+
 def _normalize_gemini_result(raw: dict, categories: list[str], model: str = GEMINI_MODEL) -> dict:
     date_str = str(raw.get("date") or "").strip()
     if date_str:
         date_str = _parse_date_from_text(date_str) or (
             date_str if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_str) else ""
         )
+        if date_str:
+            date_str = _repair_us_date_year(date_str)
 
     amount = None
     raw_amt = raw.get("amount")
@@ -330,13 +396,15 @@ def _scan_with_gemini(
     upload_bytes, upload_mime = _prepare_image_for_gemini(file_bytes, mime_type)
     allowed_cats = ", ".join(categories) if categories else "Fuel, Maintenance, Equipment, Insurance"
     prompt = (
-        "Extract expense information from this receipt for a delivery driver's business expense log. "
+        "Extract expense information from this US receipt for a delivery driver's business expense log. "
         "Return a JSON object with:\n"
-        "- date: purchase date in YYYY-MM-DD format (empty string if unreadable)\n"
+        "- date: purchase date in YYYY-MM-DD format (empty string if unreadable). "
+        "IMPORTANT: These are United States receipts, so numeric dates like 05/03/26 or 07/04/26 are ALWAYS MM/DD/YY "
+        "(Month/Day/Year — for example, 05/03/26 is 2026-05-03 and 07/04/26 is 2026-07-04, NEVER DD/MM/YY or YY/MM/DD).\n"
         "- amount: final total paid as a positive number (e.g. 34.56; null if unreadable)\n"
-        "- description: short, clean merchant name or concise expense description (e.g. 'Marathon', 'Shell gas fill-up', 'AutoZone wiper blades')\n"
+        "- description: short, clean merchant name or concise expense description (e.g. 'Murphy USA', 'Shell gas fill-up', 'AutoZone wiper blades')\n"
         f"- category: best match from [{allowed_cats}] (or empty string if unsure)\n"
-        "Use the final TOTAL paid (including tax), not subtotal."
+        "Use the final TOTAL paid (including tax), not subtotal or price per gallon."
     )
 
     schema = {
@@ -477,8 +545,7 @@ def scan_receipt(
                 model=model,
             )
         except Exception as exc:
-            mime = _guess_mime_type(filename)
-            if not fallback_to_ocr or mime == "application/pdf":
+            if not fallback_to_ocr:
                 raise
             fallback = _scan_with_local_ocr(file_bytes, filename, categories)
             fallback["warning"] = f"Gemini unavailable ({exc}); fell back to local OCR."
