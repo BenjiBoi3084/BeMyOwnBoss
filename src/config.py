@@ -30,6 +30,8 @@ IMPORTED_INCOME_CSV = os.path.join(DATA_DIR, "imported_income.csv")
 DAILY_HOURS_CSV = os.path.join(DATA_DIR, "daily_hours.csv")
 MILEAGE_CSV = os.path.join(DATA_DIR, "mileage.csv")
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
+RECEIPT_QUEUE_DIR = os.path.join(DATA_DIR, "receipt_queue")
+BULK_SCAN_STATE_FILE = os.path.join(DATA_DIR, "bulk_scan_state.json")
 UPLOADED_EARNINGS_FILE = os.path.join(DATA_DIR, "spark_earnings.xlsx")
 
 # Optional Gemini Vision model for receipt scanning (used only when an API key is configured)

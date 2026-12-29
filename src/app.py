@@ -46,6 +46,7 @@ from src.data_manager import (
     get_gemini_api_key,
     get_irs_mileage_rate,
     get_latest_odometer,
+    get_scanner_preferences,
     import_spark_excel,
     load_daily_hours,
     load_expenses,
@@ -54,9 +55,11 @@ from src.data_manager import (
     load_mileage,
     restore_backup_zip,
     save_receipt_file,
+    save_scanner_preferences,
     set_daily_hours,
     set_gemini_api_key,
 )
+from src.bulk_scanner import bulk_scanner
 from src.receipt_scanner import scan_receipt
 
 HOST = os.environ.get("HOST", "127.0.0.1")
@@ -68,6 +71,7 @@ app = Flask(
     template_folder=os.path.join(PROJECT_ROOT, "templates"),
 )
 app.secret_key = "be-my-own-boss-local-key"
+app.config["MAX_CONTENT_LENGTH"] = 512 * 1024 * 1024
 
 
 def format_currency(value: float) -> str:
@@ -107,6 +111,18 @@ def _redirect_tab(default_tab: str = "overview"):
     if tab not in VALID_TABS or tab == "overview":
         return redirect(url_for("dashboard"))
     return redirect(url_for("dashboard", tab=tab))
+
+
+def _decorate_bulk_status(status: dict) -> dict:
+    for item in status.get("items", []):
+        for m in item.get("matched_expenses") or []:
+            m["date_display"] = format_us_date(m.get("date", ""))
+            m["amount_display"] = format_currency(float(m.get("amount") or 0))
+        linked = item.get("linked_expense")
+        if isinstance(linked, dict):
+            linked["date_display"] = format_us_date(linked.get("date", ""))
+            linked["amount_display"] = format_currency(float(linked.get("amount") or 0))
+    return status
 
 
 app.jinja_env.filters["currency"] = format_currency
@@ -310,13 +326,18 @@ def dashboard():
 
     top_expense_category = cat_chart_data["categories"][0] if cat_chart_data["categories"] else None
     top_expense_amount = cat_chart_data["amounts"][0] if cat_chart_data["amounts"] else 0.0
-    gemini_key, gemini_key_source = get_gemini_api_key()
+    scanner_prefs = get_scanner_preferences()
+    bulk_status = _decorate_bulk_status(bulk_scanner.get_status(refresh_matches=True))
 
     return render_template(
         "dashboard.html",
         active_tab=active_tab,
-        gemini_configured=bool(gemini_key),
-        gemini_key_source=gemini_key_source,
+        gemini_configured=scanner_prefs["has_api_key"],
+        gemini_key_source=scanner_prefs["key_source"],
+        scanner_engine=scanner_prefs["engine"],
+        fallback_to_ocr=scanner_prefs["fallback_to_ocr"],
+        bulk_status=bulk_status,
+        bulk_status_json=json.dumps(bulk_status),
         today=datetime.now().strftime("%Y-%m-%d"),
         default_sunday=most_recent_sunday(),
         latest_odometer=latest_odometer,
@@ -770,8 +791,24 @@ def handle_scan_receipt():
                 expense_cats.append(str(cat))
 
     api_key, _ = get_gemini_api_key()
+    prefs = get_scanner_preferences()
+    req_engine = request.form.get("engine", "").strip().lower()
+    engine = req_engine if req_engine in ("gemini", "local_ocr") else prefs["engine"]
+    req_fallback = request.form.get("fallback_to_ocr")
+    fallback_to_ocr = (
+        req_fallback.lower() in ("1", "true", "on", "yes")
+        if req_fallback is not None
+        else prefs["fallback_to_ocr"]
+    )
     try:
-        result = scan_receipt(file_bytes, file.filename, expense_cats, api_key=api_key)
+        result = scan_receipt(
+            file_bytes,
+            file.filename,
+            expense_cats,
+            api_key=api_key,
+            engine=engine,
+            fallback_to_ocr=fallback_to_ocr,
+        )
         matches = find_matching_unattached_expenses(
             amount=result.get("amount"),
             date_str=result.get("date", ""),
@@ -812,16 +849,182 @@ def handle_gemini_key_settings():
     action = request.form.get("action", "save").strip().lower()
     if action == "clear":
         set_gemini_api_key("")
-        flash("Saved Gemini API key removed. Receipt scanning will use free local OCR.", "success")
-    else:
-        api_key = request.form.get("gemini_api_key", "").strip()
-        if not api_key:
-            flash("Please paste a valid Gemini API key.", "error")
-            return _redirect_tab("expenses")
+        save_scanner_preferences(engine="local_ocr")
+        flash("Saved Gemini API key removed. Receipt scanning switched to free Local OCR.", "success")
+        return _redirect_tab("expenses")
+
+    api_key = request.form.get("gemini_api_key", "").strip()
+    selected_engine = request.form.get("scanner_engine", "").strip().lower()
+    fallback_checked = request.form.get("fallback_to_ocr") == "on"
+
+    if api_key:
         set_gemini_api_key(api_key)
-        flash("Gemini API key saved locally (in data/settings.json). Receipt scanning now uses Gemini AI!", "success")
+        if selected_engine not in ("gemini", "local_ocr"):
+            selected_engine = "gemini"
+
+    has_key = bool(get_gemini_api_key()[0])
+    if selected_engine == "gemini" and not has_key:
+        flash("Please enter a Gemini API key to use Gemini AI (or select Local OCR).", "error")
+        return _redirect_tab("expenses")
+
+    prefs = save_scanner_preferences(
+        engine=selected_engine if selected_engine in ("gemini", "local_ocr") else None,
+        fallback_to_ocr=fallback_checked,
+    )
+    engine_label = "Gemini AI" if prefs["engine"] == "gemini" else "Local OCR"
+    fb_label = "with Local OCR fallback ON" if prefs["fallback_to_ocr"] else "with Local OCR fallback OFF"
+    key_note = "API key saved locally. " if api_key else ""
+    flash(f"{key_note}Receipt scanner set to {engine_label} ({fb_label}).", "success")
     return _redirect_tab("expenses")
 
 
+@app.route("/bulk-receipts/upload", methods=["POST"])
+def handle_bulk_receipts_upload():
+    is_fetch = request.headers.get("X-Requested-With") == "fetch"
+    files = request.files.getlist("receipts")
+    valid_files = [f for f in files if f and f.filename]
+    if not valid_files:
+        if is_fetch:
+            return jsonify({"ok": False, "error": "Please select one or more receipt images or PDFs."}), 400
+        flash("Please select one or more receipt images or PDFs to bulk scan.", "error")
+        return _redirect_tab("expenses")
+
+    prefs = get_scanner_preferences()
+    engine = request.form.get("engine", prefs["engine"]).strip().lower()
+    if engine not in ("gemini", "local_ocr"):
+        engine = prefs["engine"]
+    fallback_to_ocr = request.form.get("fallback_to_ocr") in ("on", "true", "1", "yes")
+    auto_start = request.form.get("auto_start", "1") != "0"
+
+    try:
+        delay_seconds = int(request.form.get("delay_seconds", "6"))
+    except ValueError:
+        delay_seconds = 6
+
+    if engine == "gemini" and not prefs["has_api_key"] and not fallback_to_ocr:
+        msg = "Gemini AI is selected with OCR fallback OFF, but no Gemini API key is configured."
+        if is_fetch:
+            return jsonify({"ok": False, "error": msg}), 400
+        flash(msg, "error")
+        return _redirect_tab("expenses")
+
+    save_scanner_preferences(engine=engine, fallback_to_ocr=fallback_to_ocr)
+    added = bulk_scanner.enqueue_files(
+        valid_files,
+        engine=engine,
+        fallback_to_ocr=fallback_to_ocr,
+        delay_seconds=delay_seconds,
+        auto_start=auto_start,
+    )
+    if is_fetch:
+        return jsonify(
+            {
+                "ok": True,
+                "added": added,
+                "status": _decorate_bulk_status(bulk_scanner.get_status(refresh_matches=False)),
+            }
+        )
+
+    if added == 0:
+        flash("No non-empty receipt files were queued.", "error")
+    else:
+        mode_name = "Gemini AI" if engine == "gemini" else "Local OCR"
+        flash(f"Queued {added} receipt(s) for background scanning ({mode_name}).", "success")
+    return _redirect_tab("expenses")
+
+
+@app.route("/bulk-receipts/status", methods=["GET"])
+def handle_bulk_receipts_status():
+    return jsonify(_decorate_bulk_status(bulk_scanner.get_status(refresh_matches=True)))
+
+
+@app.route("/bulk-receipts/pause", methods=["POST"])
+def handle_bulk_receipts_pause():
+    return jsonify(_decorate_bulk_status(bulk_scanner.pause()))
+
+
+@app.route("/bulk-receipts/resume", methods=["POST"])
+def handle_bulk_receipts_resume():
+    data = request.get_json(silent=True) or request.form
+    engine = str(data.get("engine", "")).strip().lower() or None
+    fb_raw = data.get("fallback_to_ocr")
+    fallback = None
+    if fb_raw is not None:
+        fallback = fb_raw if isinstance(fb_raw, bool) else str(fb_raw).lower() in ("1", "true", "on", "yes")
+    delay_raw = data.get("delay_seconds")
+    delay = int(delay_raw) if delay_raw is not None and str(delay_raw).isdigit() else None
+    if engine in ("gemini", "local_ocr") or fallback is not None:
+        save_scanner_preferences(engine=engine, fallback_to_ocr=fallback)
+    return jsonify(_decorate_bulk_status(bulk_scanner.resume(engine=engine, fallback_to_ocr=fallback, delay_seconds=delay)))
+
+
+@app.route("/bulk-receipts/cancel", methods=["POST"])
+def handle_bulk_receipts_cancel():
+    return jsonify(_decorate_bulk_status(bulk_scanner.cancel_queued()))
+
+
+@app.route("/bulk-receipts/clear-done", methods=["POST"])
+def handle_bulk_receipts_clear_done():
+    return jsonify(_decorate_bulk_status(bulk_scanner.clear_completed()))
+
+
+@app.route("/bulk-receipts/skip/<item_id>", methods=["POST"])
+def handle_bulk_receipts_skip(item_id: str):
+    bulk_scanner.skip_item(item_id)
+    return jsonify(_decorate_bulk_status(bulk_scanner.get_status(refresh_matches=True)))
+
+
+@app.route("/bulk-receipts/approve", methods=["POST"])
+def handle_bulk_receipts_approve():
+    payload = request.get_json(silent=True) or {}
+    decisions = payload.get("decisions", [])
+    if not isinstance(decisions, list) or not decisions:
+        return jsonify({"ok": False, "error": "Select at least one receipt to approve."}), 400
+
+    summary = bulk_scanner.approve_items(decisions)
+    parts = []
+    if summary["linked"]:
+        parts.append(f"linked {summary['linked']} receipt(s)")
+    if summary["added"]:
+        parts.append(f"added {summary['added']} new expense(s)")
+    if summary["skipped"]:
+        parts.append(f"skipped {summary['skipped']}")
+    if parts:
+        flash("Bulk review saved: " + ", ".join(parts) + ".", "success")
+    for err in summary["errors"][:3]:
+        flash(err, "error")
+
+    return jsonify(
+        {
+            "ok": True,
+            "summary": summary,
+            "status": _decorate_bulk_status(bulk_scanner.get_status(refresh_matches=True)),
+        }
+    )
+
+
+@app.route("/bulk-receipts/preview/<item_id>", methods=["GET"])
+def handle_bulk_receipts_preview(item_id: str):
+    found = bulk_scanner.get_queue_file_path(item_id)
+    if not found:
+        return "Receipt preview not found.", 404
+    directory, filename = found
+    if filename.lower().endswith((".heic", ".heif")):
+        try:
+            from PIL import Image, ImageOps
+            from src.receipt_scanner import ensure_heif_registered
+
+            ensure_heif_registered()
+            img = Image.open(os.path.join(directory, filename))
+            img = ImageOps.exif_transpose(img).convert("RGB")
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=85)
+            buf.seek(0)
+            return send_file(buf, mimetype="image/jpeg")
+        except Exception:
+            pass
+    return send_from_directory(directory, filename)
+
+
 if __name__ == "__main__":
-    app.run(host=HOST, port=PORT, debug=False)
+    app.run(host=HOST, port=PORT, debug=False, threaded=True)

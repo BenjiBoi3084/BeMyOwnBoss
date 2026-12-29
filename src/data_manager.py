@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import zipfile
 from datetime import datetime
 import pandas as pd
@@ -242,6 +243,8 @@ def find_matching_unattached_expenses(
                     "description": row_desc,
                     "amount": row_amt,
                     "day_diff": day_diff,
+                    "cat_match": cat_match,
+                    "token_overlap": token_overlap,
                 },
             )
         )
@@ -425,12 +428,94 @@ def set_gemini_api_key(api_key: str) -> None:
     save_settings({"gemini_api_key": api_key.strip()})
 
 
+def get_scanner_preferences() -> dict:
+    """Return active receipt scanner preferences (engine & OCR fallback)."""
+    settings = load_settings()
+    api_key, key_source = get_gemini_api_key()
+    has_key = bool(api_key)
+
+    saved_engine = str(settings.get("scanner_engine", "")).strip().lower()
+    if saved_engine not in ("gemini", "local_ocr"):
+        engine = "gemini" if has_key else "local_ocr"
+    elif saved_engine == "gemini" and not has_key:
+        engine = "local_ocr"
+    else:
+        engine = saved_engine
+
+    fallback_raw = settings.get("fallback_to_ocr", True)
+    fallback_to_ocr = bool(fallback_raw)
+
+    return {
+        "engine": engine,
+        "fallback_to_ocr": fallback_to_ocr,
+        "has_api_key": has_key,
+        "key_source": key_source,
+    }
+
+
+def save_scanner_preferences(
+    engine: str | None = None,
+    fallback_to_ocr: bool | None = None,
+) -> dict:
+    updates = {}
+    if engine in ("gemini", "local_ocr"):
+        updates["scanner_engine"] = engine
+    if fallback_to_ocr is not None:
+        updates["fallback_to_ocr"] = bool(fallback_to_ocr)
+    if updates:
+        save_settings(updates)
+    return get_scanner_preferences()
+
+
+def _convert_heic_to_jpeg(src_path: str, dest_dir: str, safe_filename: str) -> str:
+    """If a receipt is .heic/.heif, convert to browser-viewable JPEG in dest_dir."""
+    lower = safe_filename.lower()
+    if not (lower.endswith(".heic") or lower.endswith(".heif")):
+        return ""
+    try:
+        from PIL import Image, ImageOps
+        from src.receipt_scanner import ensure_heif_registered
+
+        ensure_heif_registered()
+        img = Image.open(src_path)
+        img = ImageOps.exif_transpose(img).convert("RGB")
+        jpg_name = os.path.splitext(safe_filename)[0] + ".jpg"
+        img.save(os.path.join(dest_dir, jpg_name), format="JPEG", quality=88, optimize=True)
+        return jpg_name
+    except Exception:
+        return ""
+
+
+def save_receipt_from_path(src_path: str, original_filename: str) -> str:
+    """Copy a staged receipt file into RECEIPTS_DIR with a safe timestamped name.
+
+    Converts iPhone .heic/.heif files to .jpg so View Receipt works in all browsers.
+    """
+    if not src_path or not os.path.isfile(src_path):
+        return ""
+    _ensure_dirs()
+    filename = _safe_filename(original_filename or os.path.basename(src_path))
+    converted = _convert_heic_to_jpeg(src_path, RECEIPTS_DIR, filename)
+    if converted:
+        return converted
+    shutil.copy2(src_path, os.path.join(RECEIPTS_DIR, filename))
+    return filename
+
+
 def save_receipt_file(file_storage) -> str:
     if not file_storage or not file_storage.filename:
         return ""
     _ensure_dirs()
     filename = _safe_filename(file_storage.filename)
-    file_storage.save(os.path.join(RECEIPTS_DIR, filename))
+    dest_path = os.path.join(RECEIPTS_DIR, filename)
+    file_storage.save(dest_path)
+    converted = _convert_heic_to_jpeg(dest_path, RECEIPTS_DIR, filename)
+    if converted:
+        try:
+            os.remove(dest_path)
+        except OSError:
+            pass
+        return converted
     return filename
 
 

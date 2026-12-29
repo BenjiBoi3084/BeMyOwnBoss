@@ -867,8 +867,116 @@
             color: var(--btn-ink);
         }
 
+        /* Bulk Receipt Import & Review Queue */
+        .bulk-controls-grid {
+            display: grid;
+            grid-template-columns: 1.6fr 1fr 1fr auto;
+            gap: 12px;
+            align-items: end;
+            margin-bottom: 12px;
+        }
+        .bulk-progress-box {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 14px;
+            margin: 14px 0;
+        }
+        .progress-track {
+            width: 100%;
+            height: 10px;
+            background: var(--surface-alt);
+            border-radius: 999px;
+            overflow: hidden;
+            margin: 8px 0 10px;
+        }
+        .progress-fill {
+            height: 100%;
+            background: var(--accent);
+            border-radius: 999px;
+            transition: width 0.3s ease;
+        }
+        .bulk-stats-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+        .bulk-pills {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            font-size: 0.8rem;
+        }
+        .bulk-actions-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+        }
+        .review-header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            margin: 16px 0 10px;
+        }
+        .review-header h3 {
+            margin: 0;
+            font-size: 1rem;
+        }
+        .review-input {
+            padding: 5px 7px;
+            font-size: 0.8rem;
+            border-radius: 6px;
+            min-width: 0;
+            width: 100%;
+        }
+        .review-input:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+        .review-amount {
+            width: 88px;
+            text-align: right;
+        }
+        .review-date {
+            width: 128px;
+        }
+        .review-cat {
+            width: 122px;
+        }
+        .review-action {
+            min-width: 195px;
+            max-width: 240px;
+        }
+        .auto-linked-details {
+            margin-top: 14px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 14px;
+            font-size: 0.84rem;
+        }
+        .auto-linked-details summary {
+            cursor: pointer;
+            font-weight: 600;
+            color: var(--green);
+        }
+        .auto-linked-list {
+            margin: 10px 0 0;
+            padding-left: 18px;
+            color: var(--muted);
+        }
+        .auto-linked-list li {
+            margin-bottom: 4px;
+        }
+
         @media (max-width: 900px) {
-            .split-form-table {
+            .split-form-table,
+            .bulk-controls-grid {
                 grid-template-columns: 1fr;
             }
         }
@@ -913,7 +1021,7 @@
                         <button type="button" class="menu-item" onclick="openRestoreModal()">&#128229; Restore Backup (.zip)</button>
                         <button type="button" class="menu-item" onclick="openScannerModal()">
                             &#128247; Receipt Scanner
-                            <span class="menu-pill {{ 'ai' if gemini_configured else '' }}">{{ 'Gemini AI' if gemini_configured else 'Local OCR' }}</span>
+                            <span class="menu-pill {{ 'ai' if scanner_engine == 'gemini' else '' }}">{{ 'Gemini AI' if scanner_engine == 'gemini' else 'Local OCR' }}</span>
                         </button>
                         <div class="menu-divider"></div>
                         <button type="button" class="menu-item danger" onclick="openClearModal()">&#128465; Clear All Data (New Year)</button>
@@ -938,42 +1046,52 @@
             </button>
         </nav>
 
-        <!-- Receipt Scanner (Gemini API Key) Modal -->
+        <!-- Receipt Scanner (Gemini API Key & Engine Preferences) Modal -->
         <div class="modal-backdrop hidden" id="scanner-modal" onclick="if (event.target === this) closeScannerModal()">
             <div class="modal-card">
                 <h3>Receipt Scanner Settings</h3>
                 <p>
-                    Receipt scanning works offline for free with <strong>Local OCR</strong>. Optionally add a free
-                    <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="receipt-link">Google AI Studio Gemini API key</a>
-                    for higher accuracy on faded/crumpled receipts and PDF support.
+                    Switch between <strong>Gemini AI</strong> (highest accuracy + PDF support) and free offline <strong>Local OCR</strong> anytime, and choose whether to fall back to Local OCR if Gemini fails or hits quota.
                 </p>
                 {% if gemini_key_source == 'env' %}
                     <div class="scan-status ok" style="margin-bottom: 14px;">
-                        Gemini AI is active via your <code>GEMINI_API_KEY</code> environment variable.
+                        Gemini API key active via <code>GEMINI_API_KEY</code> environment variable.
                     </div>
                 {% elif gemini_key_source == 'saved' %}
                     <div class="scan-status ok" style="margin-bottom: 14px;">
-                        Gemini AI is enabled (saved locally in <code>data/settings.json</code>).
+                        Gemini API key saved locally in <code>data/settings.json</code>.
                     </div>
                 {% else %}
                     <div class="scan-status" style="margin-bottom: 14px;">
-                        Currently using free <strong>Local OCR</strong> (no API key set).
+                        No Gemini API key set yet — get a free key at
+                        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="receipt-link">Google AI Studio</a>.
                     </div>
                 {% endif %}
 
                 <form action="{{ url_for('handle_gemini_key_settings') }}" method="POST">
                     <input type="hidden" name="active_tab" value="expenses">
                     <input type="hidden" name="action" value="save">
+                    <div class="form-group" style="margin-bottom: 12px;">
+                        <label for="scanner-engine-select">Default Scanner Engine</label>
+                        <select id="scanner-engine-select" name="scanner_engine">
+                            <option value="gemini" {{ 'selected' if scanner_engine == 'gemini' else '' }}>Gemini AI (API Key)</option>
+                            <option value="local_ocr" {{ 'selected' if scanner_engine == 'local_ocr' else '' }}>Local OCR (Free / Offline)</option>
+                        </select>
+                    </div>
+                    <label class="checkbox-row" style="margin-bottom: 14px;">
+                        <input type="checkbox" name="fallback_to_ocr" {{ 'checked' if fallback_to_ocr else '' }}>
+                        Fallback to Local OCR if Gemini API fails or hits quota
+                    </label>
                     <div class="form-group">
-                        <label for="gemini-key-input">{{ 'Replace Saved Gemini API Key' if gemini_key_source == 'saved' else 'Gemini API Key' }}</label>
-                        <input id="gemini-key-input" type="password" name="gemini_api_key" placeholder="AIza..." autocomplete="off" required>
+                        <label for="gemini-key-input">{{ 'Replace Saved Gemini API Key (optional)' if gemini_configured else 'Gemini API Key (optional for Local OCR)' }}</label>
+                        <input id="gemini-key-input" type="password" name="gemini_api_key" placeholder="{{ 'Leave blank to keep existing key' if gemini_configured else 'AIza...' }}" autocomplete="off">
                     </div>
                     <p style="font-size: 0.78rem; margin-top: 8px;">
                         Saved only on your computer in <code>data/settings.json</code> (ignored by Git and excluded from backup zips).
                     </p>
                     <div class="modal-actions">
                         <button type="button" class="btn-clear" onclick="closeScannerModal()">Cancel</button>
-                        <button type="submit" class="btn btn-secondary">Save API Key</button>
+                        <button type="submit" class="btn btn-secondary">Save Settings</button>
                     </div>
                 </form>
 
@@ -1547,13 +1665,13 @@
                             </div>
                             <div class="form-group full">
                                 <label for="exp-receipt">Receipt (optional)</label>
-                                <input id="exp-receipt" type="file" name="receipt" accept="image/*,.pdf" onchange="clearScanState()">
+                                <input id="exp-receipt" type="file" name="receipt" accept="image/*,.heic,.heif,.pdf" onchange="clearScanState()">
                                 <div class="scan-row">
                                     <button type="button" id="btn-scan-receipt" class="btn-scan" onclick="scanReceiptImage()">
                                         &#128247; Scan Receipt to Autofill
                                     </button>
-                                    <span class="hours-tag" title="Click the menu (☰) → Receipt Scanner to configure a Gemini API key">
-                                        {{ 'Gemini AI' if gemini_configured else 'Local OCR' }}
+                                    <span class="hours-tag" title="Click the menu (☰) → Receipt Scanner to switch engine or OCR fallback">
+                                        {{ 'Gemini AI' if scanner_engine == 'gemini' else 'Local OCR' }}
                                     </span>
                                 </div>
                                 <div id="scan-status" class="scan-status hidden"></div>
@@ -1644,6 +1762,106 @@
                     {% endif %}
                 </div>
             </section>
+
+            <!-- Bulk Receipt Import & Overnight Review Queue -->
+            <section class="card full-card" id="bulk-receipts">
+                <div class="card-header">
+                    <div>
+                        <h2>Bulk Receipt Import &amp; Review Queue</h2>
+                        <span class="kpi-sub">Upload a batch of receipts to scan in the background. Exact matches auto-link; everything else waits for your checkbox approval below.</span>
+                    </div>
+                    <span id="bulk-header-badge" class="badge">{{ bulk_status.status | upper }}</span>
+                </div>
+
+                <form id="bulk-upload-form" action="{{ url_for('handle_bulk_receipts_upload') }}" method="POST" enctype="multipart/form-data" onsubmit="uploadBulkReceipts(event)">
+                    <input type="hidden" name="active_tab" value="expenses">
+                    <div class="bulk-controls-grid">
+                        <div class="form-group">
+                            <label for="bulk-files-input">Select Receipts (Images &amp; PDFs)</label>
+                            <input id="bulk-files-input" type="file" name="receipts" accept="image/*,.heic,.heif,.pdf" multiple required>
+                        </div>
+                        <div class="form-group">
+                            <label for="bulk-engine-select">Scanner Engine</label>
+                            <select id="bulk-engine-select" name="engine" onchange="toggleBulkPacingVisibility()">
+                                <option value="gemini" {{ 'selected' if scanner_engine == 'gemini' else '' }} {{ 'disabled' if not gemini_configured else '' }}>
+                                    Gemini AI{{ '' if gemini_configured else ' (Add key in ☰ menu)' }}
+                                </option>
+                                <option value="local_ocr" {{ 'selected' if scanner_engine == 'local_ocr' or not gemini_configured else '' }}>
+                                    Local OCR (Free / Unlimited)
+                                </option>
+                            </select>
+                        </div>
+                        <div class="form-group" id="bulk-pacing-wrap">
+                            <label for="bulk-delay-select">Gemini Pacing (Free-Tier Safe)</label>
+                            <select id="bulk-delay-select" name="delay_seconds">
+                                <option value="3" {{ 'selected' if bulk_status.delay_seconds == 3 else '' }}>Fast (3s between calls)</option>
+                                <option value="6" {{ 'selected' if bulk_status.delay_seconds == 6 else '' }}>Free-Tier Safe (6s — Recommended)</option>
+                                <option value="12" {{ 'selected' if bulk_status.delay_seconds == 12 else '' }}>Gentle Overnight (12s)</option>
+                            </select>
+                        </div>
+                        <button type="submit" id="btn-bulk-start" class="btn btn-secondary">Start Bulk Scan</button>
+                    </div>
+                    <label class="checkbox-row" style="margin-bottom: 4px;">
+                        <input id="bulk-fallback-check" type="checkbox" name="fallback_to_ocr" {{ 'checked' if fallback_to_ocr else '' }}>
+                        Fallback to Local OCR if Gemini API fails or hits daily quota (uncheck to pause cleanly on quota limit so you can resume with Gemini later)
+                    </label>
+                    <div id="bulk-upload-warning" class="scan-status warn hidden"></div>
+                </form>
+
+                <!-- Live Progress & Queue Controls -->
+                <div id="bulk-progress-box" class="bulk-progress-box {{ '' if bulk_status.counts.total > 0 else 'hidden' }}">
+                    <div class="bulk-stats-row">
+                        <strong id="bulk-message">{{ bulk_status.message or 'Ready' }}</strong>
+                        <span id="bulk-percent" class="mono"></span>
+                    </div>
+                    <div class="progress-track">
+                        <div id="bulk-progress-fill" class="progress-fill" style="width: 0%;"></div>
+                    </div>
+                    <div class="bulk-stats-row">
+                        <div id="bulk-pills" class="bulk-pills"></div>
+                        <div class="bulk-actions-row">
+                            <button type="button" id="btn-bulk-pause" class="btn-clear hidden" onclick="bulkControl('pause')">Pause</button>
+                            <button type="button" id="btn-bulk-resume" class="btn btn-secondary hidden" onclick="bulkResume()">Resume</button>
+                            <button type="button" id="btn-bulk-cancel" class="btn-delete hidden" onclick="bulkControl('cancel')">Cancel Queued</button>
+                            <button type="button" id="btn-bulk-clear" class="btn-clear hidden" onclick="bulkControl('clear-done')">Clear Finished</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Review Queue Table (Needs Review items) -->
+                <div id="bulk-review-wrap" class="hidden">
+                    <div class="review-header">
+                        <h3 id="bulk-review-heading">Needs Review</h3>
+                        <div class="bulk-actions-row">
+                            <button type="button" id="btn-approve-selected" class="btn btn-secondary" onclick="approveBulkItems(false)">Approve Selected</button>
+                            <button type="button" id="btn-approve-all" class="btn btn-pill-income" onclick="approveBulkItems(true)">Approve All Ready</button>
+                        </div>
+                    </div>
+                    <div class="table-scroll">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th style="width: 34px;"><input type="checkbox" id="bulk-select-all" aria-label="Select all review receipts" onchange="toggleSelectAllReview(this.checked)"></th>
+                                    <th>Receipt</th>
+                                    <th>Action</th>
+                                    <th>Date</th>
+                                    <th>Category</th>
+                                    <th>Description</th>
+                                    <th>Amount ($)</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody id="bulk-review-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Auto-Linked Summary -->
+                <details id="bulk-autolinked-details" class="auto-linked-details hidden">
+                    <summary id="bulk-autolinked-summary">Auto-linked receipts</summary>
+                    <ul id="bulk-autolinked-list" class="auto-linked-list"></ul>
+                </details>
+            </section>
         </div>
     </div>
 
@@ -1653,6 +1871,11 @@
         const overviewData = {{ overview_chart_json | safe }};
         const mileageData = {{ mileage_chart_json | safe }};
         const irsMileageRates = {{ irs_mileage_rates_json | safe }};
+        const EXPENSE_CATEGORIES_LIST = {{ expense_categories | tojson }};
+        const TODAY_ISO = {{ today | tojson }};
+        let currentBulkStatus = {{ bulk_status_json | safe }};
+        let lastReviewSignature = "";
+        let bulkPollTimer = null;
 
         function switchTab(tabName) {
             const target = VALID_TABS.includes(tabName) ? tabName : "overview";
@@ -2265,7 +2488,372 @@
             }
         });
 
-        // Initialize theme selector & charts
+        function toggleBulkPacingVisibility() {
+            const eng = document.getElementById("bulk-engine-select")?.value || "local_ocr";
+            const wrap = document.getElementById("bulk-pacing-wrap");
+            if (wrap) wrap.style.opacity = eng === "gemini" ? "1" : "0.45";
+        }
+
+        async function uploadBulkReceipts(event) {
+            event.preventDefault();
+            const fileInput = document.getElementById("bulk-files-input");
+            const startBtn = document.getElementById("btn-bulk-start");
+            const warnEl = document.getElementById("bulk-upload-warning");
+            const box = document.getElementById("bulk-progress-box");
+            const msgEl = document.getElementById("bulk-message");
+            const pctEl = document.getElementById("bulk-percent");
+            const fillEl = document.getElementById("bulk-progress-fill");
+
+            if (!fileInput || !fileInput.files || fileInput.files.length === 0) return;
+
+            const files = Array.from(fileInput.files);
+            const engine = document.getElementById("bulk-engine-select")?.value || "local_ocr";
+            const fallback = document.getElementById("bulk-fallback-check")?.checked ? "on" : "off";
+            const delay = document.getElementById("bulk-delay-select")?.value || "6";
+
+            if (warnEl) {
+                warnEl.textContent = "";
+                warnEl.classList.add("hidden");
+            }
+            if (startBtn) {
+                startBtn.disabled = true;
+                startBtn.textContent = "Uploading...";
+            }
+            if (box) box.classList.remove("hidden");
+
+            let uploadedCount = 0;
+            const unreadable = [];
+
+            try {
+                for (let i = 0; i < files.length; i++) {
+                    const file = files[i];
+                    const pct = Math.round(((i + 1) / files.length) * 100);
+                    if (msgEl) msgEl.textContent = `Uploading ${i + 1} of ${files.length}: ${file.name}...`;
+                    if (pctEl) pctEl.textContent = `${i + 1} / ${files.length} (${pct}%)`;
+                    if (fillEl) fillEl.style.width = `${pct}%`;
+
+                    let fileBlob;
+                    try {
+                        const buf = await file.arrayBuffer();
+                        fileBlob = new Blob([buf], { type: file.type || "application/octet-stream" });
+                    } catch (_) {
+                        unreadable.push(file.name);
+                        continue;
+                    }
+
+                    const fd = new FormData();
+                    fd.append("receipts", fileBlob, file.name);
+                    fd.append("engine", engine);
+                    fd.append("fallback_to_ocr", fallback);
+                    fd.append("delay_seconds", delay);
+                    fd.append("auto_start", "0");
+
+                    const resp = await fetch("/bulk-receipts/upload", {
+                        method: "POST",
+                        headers: { "X-Requested-With": "fetch" },
+                        body: fd
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok || !data.ok) {
+                        unreadable.push(`${file.name} (${data.error || "upload failed"})`);
+                        continue;
+                    }
+                    uploadedCount += data.added || 0;
+                }
+
+                if (unreadable.length > 0 && warnEl) {
+                    warnEl.textContent = `Skipped ${unreadable.length} unreadable file(s) (make sure they are downloaded locally from iCloud / not folders): ${unreadable.slice(0, 6).join(", ")}${unreadable.length > 6 ? "..." : ""}`;
+                    warnEl.classList.remove("hidden");
+                }
+
+                fileInput.value = "";
+
+                if (uploadedCount > 0) {
+                    await bulkResume();
+                } else if (msgEl) {
+                    msgEl.textContent = "No readable receipt files could be uploaded.";
+                }
+            } finally {
+                if (startBtn) {
+                    startBtn.disabled = false;
+                    startBtn.textContent = "Start Bulk Scan";
+                }
+            }
+        }
+
+        function isItemReadyByDefault(item) {
+            const matches = item.matched_expenses || [];
+            if (matches.length > 0) return true;
+            const sc = item.scanned || {};
+            return Boolean(sc.amount && Number(sc.amount) > 0 && sc.description);
+        }
+
+        function updateBulkRowInputs(selectEl) {
+            const tr = selectEl.closest("tr");
+            if (!tr) return;
+            const isAdd = selectEl.value === "add";
+            tr.querySelectorAll(".review-edit-field").forEach((el) => {
+                el.disabled = !isAdd;
+            });
+        }
+
+        function toggleSelectAllReview(checked) {
+            document.querySelectorAll(".bulk-row-check").forEach((cb) => {
+                cb.checked = checked;
+            });
+        }
+
+        function renderBulkReviewTable(items) {
+            const wrap = document.getElementById("bulk-review-wrap");
+            const tbody = document.getElementById("bulk-review-tbody");
+            const heading = document.getElementById("bulk-review-heading");
+            if (!wrap || !tbody) return;
+
+            const reviewItems = items.filter((it) => it.status === "needs_review" || it.status === "failed");
+            const sig = reviewItems.map((it) => `${it.id}:${it.status}:${(it.matched_expenses || []).map((m) => m.id).join(",")}`).join("|");
+
+            if (reviewItems.length === 0) {
+                wrap.classList.add("hidden");
+                tbody.innerHTML = "";
+                lastReviewSignature = "";
+                return;
+            }
+
+            wrap.classList.remove("hidden");
+            if (heading) {
+                heading.textContent = `Needs Review (${reviewItems.length} receipt${reviewItems.length === 1 ? "" : "s"})`;
+            }
+            if (sig === lastReviewSignature) return;
+            lastReviewSignature = sig;
+
+            tbody.innerHTML = reviewItems.map((item) => {
+                const sc = item.scanned || {};
+                const matches = item.matched_expenses || [];
+                const defaultAction = matches.length > 0 ? `link:${matches[0].id}` : "add";
+                const isAdd = defaultAction === "add";
+                const checked = isItemReadyByDefault(item) ? "checked" : "";
+
+                const matchOpts = matches.map((m) => {
+                    const diffLabel = m.day_diff === 0 ? "exact day" : (m.day_diff === 1 ? "1d apart" : (m.day_diff !== null && m.day_diff !== undefined ? `${m.day_diff}d apart` : ""));
+                    const label = `Link → ${m.date_display} · ${m.description} (${m.amount_display}${diffLabel ? ", " + diffLabel : ""})`;
+                    return `<option value="link:${m.id}" ${defaultAction === `link:${m.id}` ? "selected" : ""}>${escapeHtml(label)}</option>`;
+                }).join("");
+
+                const catOpts = EXPENSE_CATEGORIES_LIST.map((cat) => {
+                    const sel = (sc.category || "").toLowerCase() === cat.toLowerCase() ? "selected" : "";
+                    return `<option value="${escapeHtml(cat)}" ${sel}>${escapeHtml(cat)}</option>`;
+                }).join("");
+
+                const noteLine = item.error
+                    ? `<div class="scan-match-sub negative">${escapeHtml(item.error)}</div>`
+                    : (sc.warning ? `<div class="scan-match-sub" style="color:var(--amber);">${escapeHtml(sc.warning)}</div>` : "");
+                const engBadge = sc.engine ? `<span class="hours-tag">${sc.engine === "gemini" ? "Gemini" : "OCR"}</span>` : "";
+
+                return `
+                    <tr class="bulk-review-row" data-item-id="${escapeHtml(item.id)}">
+                        <td><input type="checkbox" class="bulk-row-check" ${checked} aria-label="Approve ${escapeHtml(item.original_filename)}"></td>
+                        <td>
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <a class="receipt-link" href="/bulk-receipts/preview/${encodeURIComponent(item.id)}" target="_blank">${escapeHtml(item.original_filename)}</a>
+                                ${engBadge}
+                            </div>
+                            ${noteLine}
+                        </td>
+                        <td>
+                            <select class="review-input review-action bulk-row-action" onchange="updateBulkRowInputs(this)">
+                                ${matchOpts}
+                                <option value="add" ${isAdd ? "selected" : ""}>Add as New Expense</option>
+                                <option value="skip">Skip / Dismiss</option>
+                            </select>
+                        </td>
+                        <td><input type="date" class="review-input review-date review-edit-field bulk-row-date" value="${escapeHtml(sc.date || TODAY_ISO)}" ${isAdd ? "" : "disabled"}></td>
+                        <td><select class="review-input review-cat review-edit-field bulk-row-cat" ${isAdd ? "" : "disabled"}>${catOpts}</select></td>
+                        <td><input type="text" class="review-input review-edit-field bulk-row-desc" value="${escapeHtml(sc.description || "")}" placeholder="Description" ${isAdd ? "" : "disabled"}></td>
+                        <td><input type="number" step="0.01" min="0.01" class="review-input review-amount review-edit-field bulk-row-amount" value="${sc.amount ? Number(sc.amount).toFixed(2) : ""}" placeholder="0.00" ${isAdd ? "" : "disabled"}></td>
+                        <td><button type="button" class="btn-delete" onclick="skipBulkItem('${escapeHtml(item.id)}')">Skip</button></td>
+                    </tr>
+                `;
+            }).join("");
+
+            const allCbs = Array.from(document.querySelectorAll(".bulk-row-check"));
+            const selAll = document.getElementById("bulk-select-all");
+            if (selAll) selAll.checked = allCbs.length > 0 && allCbs.every((c) => c.checked);
+        }
+
+        function renderBulkStatus(st) {
+            currentBulkStatus = st;
+            const counts = st.counts || { total: 0 };
+            const badge = document.getElementById("bulk-header-badge");
+            if (badge) {
+                const labelMap = { idle: "IDLE", running: "SCANNING...", paused: "PAUSED", completed: "READY" };
+                badge.textContent = labelMap[st.status] || String(st.status || "IDLE").toUpperCase();
+            }
+
+            const box = document.getElementById("bulk-progress-box");
+            if (box) box.classList.toggle("hidden", counts.total === 0);
+
+            if (counts.total > 0) {
+                const pct = Math.round(((st.processed || 0) / counts.total) * 100);
+                const msgEl = document.getElementById("bulk-message");
+                const pctEl = document.getElementById("bulk-percent");
+                const fillEl = document.getElementById("bulk-progress-fill");
+                const pillsEl = document.getElementById("bulk-pills");
+
+                if (msgEl) msgEl.textContent = st.message || (st.status === "running" ? "Scanning receipts..." : "Bulk scan status");
+                if (pctEl) pctEl.textContent = `${st.processed || 0} / ${counts.total} (${pct}%)`;
+                if (fillEl) fillEl.style.width = `${pct}%`;
+                if (pillsEl) {
+                    const pills = [];
+                    if (counts.queued + counts.scanning > 0) pills.push(`<span class="badge">Queued: ${counts.queued + counts.scanning}</span>`);
+                    if (counts.auto_linked > 0) pills.push(`<span class="badge badge-green">Auto-Linked: ${counts.auto_linked}</span>`);
+                    if (counts.needs_review + counts.failed > 0) pills.push(`<span class="badge badge-purple">Needs Review: ${counts.needs_review + counts.failed}</span>`);
+                    if (counts.approved > 0) pills.push(`<span class="badge badge-green">Approved: ${counts.approved}</span>`);
+                    if (counts.skipped > 0) pills.push(`<span class="hours-tag">Skipped: ${counts.skipped}</span>`);
+                    pillsEl.innerHTML = pills.join("");
+                }
+
+                const hasQueued = (counts.queued + counts.scanning) > 0;
+                const hasDone = (counts.auto_linked + counts.approved + counts.skipped) > 0;
+                document.getElementById("btn-bulk-pause")?.classList.toggle("hidden", st.status !== "running");
+                document.getElementById("btn-bulk-resume")?.classList.toggle("hidden", !(st.status === "paused" && hasQueued));
+                document.getElementById("btn-bulk-cancel")?.classList.toggle("hidden", !hasQueued);
+                document.getElementById("btn-bulk-clear")?.classList.toggle("hidden", !hasDone);
+            }
+
+            renderBulkReviewTable(st.items || []);
+
+            const autoLinked = (st.items || []).filter((it) => it.status === "auto_linked" && it.linked_expense);
+            const autoWrap = document.getElementById("bulk-autolinked-details");
+            const autoSum = document.getElementById("bulk-autolinked-summary");
+            const autoList = document.getElementById("bulk-autolinked-list");
+            if (autoWrap && autoSum && autoList) {
+                if (autoLinked.length > 0) {
+                    autoWrap.classList.remove("hidden");
+                    autoSum.textContent = `Auto-Linked Exact Matches (${autoLinked.length})`;
+                    autoList.innerHTML = autoLinked.map((it) => {
+                        const le = it.linked_expense;
+                        return `<li><strong>${escapeHtml(it.original_filename)}</strong> &rarr; ${escapeHtml(le.date_display)} &middot; ${escapeHtml(le.category)} &middot; ${escapeHtml(le.description)} (${escapeHtml(le.amount_display)})</li>`;
+                    }).join("");
+                } else {
+                    autoWrap.classList.add("hidden");
+                }
+            }
+
+            // Poll while background scan is running
+            if (st.status === "running") {
+                if (!bulkPollTimer) {
+                    bulkPollTimer = setInterval(pollBulkStatus, 2500);
+                }
+            } else if (bulkPollTimer) {
+                clearInterval(bulkPollTimer);
+                bulkPollTimer = null;
+            }
+        }
+
+        async function pollBulkStatus() {
+            try {
+                const resp = await fetch("/bulk-receipts/status");
+                if (resp.ok) {
+                    const st = await resp.json();
+                    renderBulkStatus(st);
+                }
+            } catch (_) {}
+        }
+
+        async function bulkControl(action) {
+            const resp = await fetch(`/bulk-receipts/${action}`, { method: "POST" });
+            if (resp.ok) {
+                renderBulkStatus(await resp.json());
+            }
+        }
+
+        async function bulkResume() {
+            const engine = document.getElementById("bulk-engine-select")?.value;
+            const fallback = document.getElementById("bulk-fallback-check")?.checked;
+            const delay = document.getElementById("bulk-delay-select")?.value;
+            const resp = await fetch("/bulk-receipts/resume", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ engine, fallback_to_ocr: fallback, delay_seconds: delay })
+            });
+            if (resp.ok) {
+                renderBulkStatus(await resp.json());
+            }
+        }
+
+        async function skipBulkItem(itemId) {
+            const resp = await fetch(`/bulk-receipts/skip/${encodeURIComponent(itemId)}`, { method: "POST" });
+            if (resp.ok) {
+                lastReviewSignature = "";
+                renderBulkStatus(await resp.json());
+            }
+        }
+
+        async function approveBulkItems(approveAll) {
+            const rows = Array.from(document.querySelectorAll(".bulk-review-row"));
+            const decisions = [];
+
+            for (const row of rows) {
+                const cb = row.querySelector(".bulk-row-check");
+                const actionVal = row.querySelector(".bulk-row-action")?.value || "add";
+                const itemId = row.dataset.itemId;
+
+                if (!approveAll && (!cb || !cb.checked)) continue;
+
+                if (actionVal === "skip") {
+                    decisions.push({ item_id: itemId, action: "skip" });
+                } else if (actionVal.startsWith("link:")) {
+                    const expId = parseInt(actionVal.slice(5), 10);
+                    decisions.push({ item_id: itemId, action: "link", expense_id: expId });
+                } else {
+                    const dateVal = row.querySelector(".bulk-row-date")?.value || "";
+                    const catVal = row.querySelector(".bulk-row-cat")?.value || "Equipment";
+                    const descVal = (row.querySelector(".bulk-row-desc")?.value || "").trim();
+                    const amtVal = parseFloat(row.querySelector(".bulk-row-amount")?.value || "0");
+                    if (approveAll && (!descVal || Number.isNaN(amtVal) || amtVal <= 0)) {
+                        // In Approve All mode, leave incomplete rows in Needs Review instead of failing the batch
+                        continue;
+                    }
+                    decisions.push({
+                        item_id: itemId,
+                        action: "add",
+                        date: dateVal,
+                        category: catVal,
+                        description: descVal,
+                        amount: amtVal
+                    });
+                }
+            }
+
+            if (decisions.length === 0) {
+                alert(approveAll ? "No ready receipts to approve — fill in missing Amount/Description fields first." : "Check at least one receipt to approve.");
+                return;
+            }
+
+            const btnSel = document.getElementById("btn-approve-selected");
+            const btnAll = document.getElementById("btn-approve-all");
+            if (btnSel) btnSel.disabled = true;
+            if (btnAll) btnAll.disabled = true;
+
+            try {
+                const resp = await fetch("/bulk-receipts/approve", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ decisions })
+                });
+                if (resp.ok) {
+                    window.location.href = "/?tab=expenses";
+                    return;
+                }
+                const data = await resp.json().catch(() => ({}));
+                alert(data.error || "Could not approve selected receipts.");
+            } finally {
+                if (btnSel) btnSel.disabled = false;
+                if (btnAll) btnAll.disabled = false;
+            }
+        }
+
+        // Initialize theme selector, bulk queue & charts
         (function init() {
             let saved = "midnight";
             try {
@@ -2274,6 +2862,8 @@
             const sel = document.getElementById("theme-select");
             if (sel) sel.value = saved;
             document.documentElement.dataset.theme = saved;
+            toggleBulkPacingVisibility();
+            renderBulkStatus(currentBulkStatus);
             renderCharts();
         })();
     </script>

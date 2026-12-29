@@ -10,6 +10,21 @@ from datetime import datetime
 from src.config import GEMINI_MODEL
 
 _OCR_ENGINE = None
+_HEIF_REGISTERED = False
+
+
+def ensure_heif_registered() -> None:
+    """Register pillow-heif opener once so PIL.Image.open supports iPhone .HEIC/.HEIF photos."""
+    global _HEIF_REGISTERED
+    if _HEIF_REGISTERED:
+        return
+    try:
+        import pillow_heif
+
+        pillow_heif.register_heif_opener()
+    except ImportError:
+        pass
+    _HEIF_REGISTERED = True
 
 CATEGORY_KEYWORDS = {
     "Fuel": (
@@ -62,16 +77,20 @@ def _get_ocr_engine():
 
 
 def _guess_mime_type(filename: str) -> str:
-    guessed, _ = mimetypes.guess_type(filename or "")
-    if guessed:
-        return guessed
     lower = (filename or "").lower()
+    if lower.endswith(".heic"):
+        return "image/heic"
+    if lower.endswith(".heif"):
+        return "image/heif"
     if lower.endswith(".pdf"):
         return "application/pdf"
     if lower.endswith(".png"):
         return "image/png"
     if lower.endswith(".webp"):
         return "image/webp"
+    guessed, _ = mimetypes.guess_type(filename or "")
+    if guessed:
+        return guessed
     return "image/jpeg"
 
 
@@ -208,6 +227,7 @@ def _scan_with_local_ocr(file_bytes: bytes, filename: str, categories: list[str]
     import numpy as np
     from PIL import Image, ImageOps
 
+    ensure_heif_registered()
     img = Image.open(io.BytesIO(file_bytes))
     img = ImageOps.exif_transpose(img).convert("RGB")
 
@@ -274,16 +294,18 @@ def _normalize_gemini_result(raw: dict, categories: list[str]) -> dict:
 
 
 def _prepare_image_for_gemini(file_bytes: bytes, mime_type: str) -> tuple[bytes, str]:
-    """Resize/compress large phone photos before uploading to Gemini for much faster scans."""
+    """Convert HEIC/HEIF and resize/compress large photos to JPEG before uploading to Gemini."""
     if mime_type == "application/pdf":
         return file_bytes, mime_type
     try:
         from PIL import Image, ImageOps
 
+        ensure_heif_registered()
         img = Image.open(io.BytesIO(file_bytes))
         img = ImageOps.exif_transpose(img).convert("RGB")
         max_dim = 1600
-        if max(img.size) > max_dim or len(file_bytes) > 450_000:
+        is_heic = mime_type in ("image/heic", "image/heif")
+        if is_heic or max(img.size) > max_dim or len(file_bytes) > 450_000:
             img.thumbnail((max_dim, max_dim))
             out = io.BytesIO()
             img.save(out, format="JPEG", quality=85, optimize=True)
@@ -381,26 +403,58 @@ def _scan_with_gemini(
     return _normalize_gemini_result(raw, categories)
 
 
+def is_rate_limit_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(
+        tok in msg
+        for tok in ("429", "resource_exhausted", "rate limit", "quota", "too many requests")
+    )
+
+
+def is_daily_quota_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(
+        tok in msg
+        for tok in ("per day", "daily", "requestsperday", "rpd", "day limit")
+    )
+
+
 def scan_receipt(
     file_bytes: bytes,
     filename: str,
     categories: list[str],
     api_key: str = "",
+    engine: str = "auto",
+    fallback_to_ocr: bool = True,
 ) -> dict:
-    """Scan a receipt image/PDF using Gemini Vision if api_key is set, else local OCR.
+    """Scan a receipt image/PDF using Gemini Vision or local OCR.
 
-    If Gemini fails on an image receipt, automatically falls back to local OCR with a warning.
+    - engine='local_ocr': always uses offline local OCR.
+    - engine='gemini': uses Gemini Vision (requires api_key); falls back to local OCR
+      only if fallback_to_ocr=True and the file is an image.
+    - engine='auto': uses Gemini if api_key is set, otherwise local OCR.
     """
     if not file_bytes:
         raise ValueError("Uploaded receipt file is empty.")
 
-    if api_key.strip():
+    selected = (engine or "auto").strip().lower()
+    if selected == "local_ocr":
+        return _scan_with_local_ocr(file_bytes, filename, categories)
+
+    use_gemini = selected == "gemini" or (selected == "auto" and bool(api_key.strip()))
+    if use_gemini:
+        if not api_key.strip():
+            if fallback_to_ocr:
+                res = _scan_with_local_ocr(file_bytes, filename, categories)
+                res["warning"] = "No Gemini API key configured; used local OCR instead."
+                return res
+            raise ValueError("Gemini AI is selected, but no Gemini API key is configured.")
         try:
             return _scan_with_gemini(file_bytes, filename, categories, api_key.strip())
         except Exception as exc:
             mime = _guess_mime_type(filename)
-            if mime == "application/pdf":
-                raise ValueError(f"Gemini scan failed: {exc}") from exc
+            if not fallback_to_ocr or mime == "application/pdf":
+                raise
             fallback = _scan_with_local_ocr(file_bytes, filename, categories)
             fallback["warning"] = f"Gemini unavailable ({exc}); fell back to local OCR."
             return fallback

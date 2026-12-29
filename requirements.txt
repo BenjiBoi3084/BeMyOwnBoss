@@ -3,5 +3,6 @@ pandas
 openpyxl
 plotly
 pillow
+pillow-heif
 rapidocr-onnxruntime
 google-genai
