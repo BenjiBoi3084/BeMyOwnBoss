@@ -39,6 +39,7 @@ from src.data_manager import (
     add_statement,
     attach_receipt_to_expense,
     bulk_set_daily_hours,
+    bulk_update_mileage_commute,
     calc_mileage_deduction,
     clear_all_data,
     create_backup_zip,
@@ -65,6 +66,7 @@ from src.data_manager import (
     save_statement_file,
     set_daily_hours,
     set_gemini_api_key,
+    update_mileage_commute,
 )
 from src.bulk_scanner import bulk_scanner
 from src.receipt_scanner import scan_receipt
@@ -636,6 +638,61 @@ def handle_delete_mileage(row_id: int):
         flash("Weekly mileage entry removed.", "success")
     else:
         flash("Could not find that mileage entry.", "error")
+    return _redirect_tab("mileage")
+
+
+@app.route("/update-mileage-commute/<int:row_id>", methods=["POST"])
+def handle_update_mileage_commute(row_id: int):
+    raw_pct = request.form.get("commute_pct", "").strip()
+    if not re.fullmatch(r"\d+", raw_pct):
+        flash("Please select a valid commute percentage in 5% increments.", "error")
+        return _redirect_tab("mileage")
+    commute_pct = int(raw_pct)
+    if commute_pct < 0 or commute_pct > 100 or commute_pct % 5 != 0:
+        flash("Commute percentage must be between 0% and 100% in 5% increments.", "error")
+        return _redirect_tab("mileage")
+
+    updated = update_mileage_commute(row_id, commute_pct)
+    if updated:
+        flash(
+            f"Updated week ending {format_us_date(updated['week_ending'])} to {commute_pct}% commute "
+            f"({format_miles(updated['business_miles'])} business mi).",
+            "success",
+        )
+    else:
+        flash("Could not find that mileage entry.", "error")
+    return _redirect_tab("mileage")
+
+
+@app.route("/update-all-mileage-commute", methods=["POST"])
+def handle_update_all_mileage_commute():
+    raw_payload = request.form.get("commute_json", "").strip()
+    try:
+        parsed = json.loads(raw_payload) if raw_payload else {}
+        if not isinstance(parsed, dict):
+            raise ValueError("Invalid payload")
+    except ValueError:
+        flash("Could not read commute percentage updates.", "error")
+        return _redirect_tab("mileage")
+
+    cleaned: dict[int, int] = {}
+    for row_key, raw_val in parsed.items():
+        try:
+            row_id = int(str(row_key).strip())
+            pct_val = int(str(raw_val).strip())
+            if pct_val < 0 or pct_val > 100 or pct_val % 5 != 0:
+                raise ValueError("Out of range")
+        except (ValueError, TypeError):
+            flash("Commute percentages must be between 0% and 100% in 5% increments.", "error")
+            return _redirect_tab("mileage")
+        cleaned[row_id] = pct_val
+
+    if not cleaned:
+        flash("No unsaved commute percentage changes to save.", "error")
+        return _redirect_tab("mileage")
+
+    saved_count = bulk_update_mileage_commute(cleaned)
+    flash(f"Updated commute percentage for {saved_count} week{'s' if saved_count != 1 else ''}.", "success")
     return _redirect_tab("mileage")
 
 

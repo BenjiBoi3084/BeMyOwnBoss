@@ -453,6 +453,52 @@ def delete_mileage(row_index: int) -> bool:
     return False
 
 
+def update_mileage_commute(row_index: int, commute_pct: int) -> dict | None:
+    """Update the commute percentage on a single logged mileage week and recalculate miles."""
+    df = load_mileage()
+    if 0 <= row_index < len(df):
+        pct_int = int(commute_pct)
+        total_miles = int(df.at[row_index, "total_miles"])
+        commute_miles = round(total_miles * (pct_int / 100.0), 2)
+        business_miles = round(total_miles - commute_miles, 2)
+        df.at[row_index, "commute_pct"] = pct_int
+        df.at[row_index, "commute_miles"] = commute_miles
+        df.at[row_index, "business_miles"] = business_miles
+        df.to_csv(MILEAGE_CSV, index=False)
+        return {
+            "id": int(row_index),
+            "week_ending": str(df.at[row_index, "week_ending"]),
+            "total_miles": total_miles,
+            "commute_pct": pct_int,
+            "commute_miles": commute_miles,
+            "business_miles": business_miles,
+        }
+    return None
+
+
+def bulk_update_mileage_commute(updates: dict[int, int]) -> int:
+    """Update commute percentages for multiple mileage rows in a single write."""
+    if not updates:
+        return 0
+    df = load_mileage()
+    if df.empty:
+        return 0
+    count = 0
+    for row_index, commute_pct in updates.items():
+        if 0 <= row_index < len(df):
+            pct_int = int(commute_pct)
+            total_miles = int(df.at[row_index, "total_miles"])
+            commute_miles = round(total_miles * (pct_int / 100.0), 2)
+            business_miles = round(total_miles - commute_miles, 2)
+            df.at[row_index, "commute_pct"] = pct_int
+            df.at[row_index, "commute_miles"] = commute_miles
+            df.at[row_index, "business_miles"] = business_miles
+            count += 1
+    if count > 0:
+        df.to_csv(MILEAGE_CSV, index=False)
+    return count
+
+
 def load_settings() -> dict:
     _ensure_dirs()
     if os.path.exists(SETTINGS_FILE):
