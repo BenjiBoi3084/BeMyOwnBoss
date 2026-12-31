@@ -40,6 +40,7 @@ from src.data_manager import (
     attach_receipt_to_expense,
     bulk_set_daily_hours,
     bulk_update_mileage_commute,
+    calc_deductible_amount,
     calc_mileage_deduction,
     clear_all_data,
     create_backup_zip,
@@ -66,10 +67,19 @@ from src.data_manager import (
     save_statement_file,
     set_daily_hours,
     set_gemini_api_key,
+    update_expense,
     update_mileage_commute,
 )
 from src.bulk_scanner import bulk_scanner
 from src.receipt_scanner import scan_receipt
+from src.tax_export import (
+    build_accountant_packet_zip,
+    build_tax_excel_bytes,
+    collect_available_years,
+    compute_tax_metrics,
+    filter_df_by_year,
+    filter_statements_by_year,
+)
 
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "5050"))
@@ -127,9 +137,13 @@ def most_recent_sunday() -> str:
 
 def _redirect_tab(default_tab: str = "overview"):
     tab = (request.form.get("active_tab") or request.args.get("tab") or default_tab).strip().lower()
-    if tab not in VALID_TABS or tab == "overview":
-        return redirect(url_for("dashboard"))
-    return redirect(url_for("dashboard", tab=tab))
+    year = (request.form.get("active_year") or request.args.get("year") or "").strip().lower()
+    kwargs: dict[str, str] = {}
+    if tab in VALID_TABS and tab != "overview":
+        kwargs["tab"] = tab
+    if year == "all" or re.fullmatch(r"20\d{2}", year):
+        kwargs["year"] = year
+    return redirect(url_for("dashboard", **kwargs))
 
 
 def _decorate_bulk_status(status: dict) -> dict:
@@ -153,23 +167,53 @@ app.jinja_env.filters["statement_period"] = format_statement_period
 
 @app.route("/", methods=["GET"])
 def dashboard():
-    expenses_df = load_expenses()
-    income_df = load_manual_income()
-    imported_df, spark_source = load_imported_income()
-    mileage_df = load_mileage()
-    statements_df = load_statements()
+    all_expenses_df = load_expenses()
+    all_income_df = load_manual_income()
+    all_imported_df, spark_source = load_imported_income()
+    all_mileage_df = load_mileage()
+    all_daily_hours_df = load_daily_hours()
+    all_statements_df = load_statements()
 
-    spark_total = float(imported_df["amount"].sum()) if not imported_df.empty else 0.0
-    manual_income_total = float(income_df["amount"].sum()) if not income_df.empty else 0.0
-    total_earnings = spark_total + manual_income_total
-    total_expenses = float(expenses_df["amount"].sum()) if not expenses_df.empty else 0.0
-    net_profit = total_earnings - total_expenses
+    available_years, data_years = collect_available_years(
+        all_expenses_df,
+        all_income_df,
+        all_imported_df,
+        all_mileage_df,
+        all_daily_hours_df,
+        all_statements_df,
+    )
+    default_year = data_years[0] if data_years else str(datetime.now().year)
+    req_year = request.args.get("year", "").strip().lower()
+    if req_year == "all":
+        selected_year = "all"
+    elif re.fullmatch(r"20\d{2}", req_year):
+        selected_year = req_year
+        if selected_year not in available_years:
+            available_years = sorted(set(available_years) | {selected_year}, reverse=True)
+    else:
+        selected_year = default_year
+
+    # Filter datasets to the active tax year while preserving original CSV row indices
+    expenses_df = filter_df_by_year(all_expenses_df, "date", selected_year)
+    income_df = filter_df_by_year(all_income_df, "date", selected_year)
+    imported_df = filter_df_by_year(all_imported_df, "date", selected_year)
+    mileage_df = filter_df_by_year(all_mileage_df, "week_ending", selected_year)
+    daily_hours_df = filter_df_by_year(all_daily_hours_df, "date", selected_year)
+    statements_df = filter_statements_by_year(all_statements_df, selected_year)
+
+    tax_metrics = compute_tax_metrics(expenses_df, income_df, imported_df, mileage_df, daily_hours_df)
+    spark_total = tax_metrics["spark_total"]
+    manual_income_total = tax_metrics["manual_total"]
+    total_earnings = tax_metrics["gross_income"]
+    total_expenses = tax_metrics["total_expenses_spent"]
+    total_deductible_expenses = tax_metrics["total_deductible_expenses"]
+    net_profit = tax_metrics["net_actual"]
     profit_margin = (net_profit / total_earnings * 100.0) if total_earnings > 0 else 0.0
 
-    # Dynamic expense categories (include custom categories already in CSV)
+    # Dynamic expense categories (include custom categories already in CSV across all years)
     expense_cats = list(EXPENSE_CATEGORIES)
-    if not expenses_df.empty:
-        for cat in expenses_df["category"].dropna().unique():
+    if not all_expenses_df.empty:
+        for cat in all_expenses_df["category"].dropna().unique():
             if cat not in expense_cats:
                 expense_cats.append(cat)
 
@@ -205,22 +249,34 @@ def dashboard():
         ],
     }
 
-    # Logged expenses (newest first, preserving CSV index for deletion)
+    # Chart 4: Monthly Earnings vs Expenses & Net Profit
+    monthly_chart_data = {
+        "months": [m["label"] for m in tax_metrics["monthly_rows"]],
+        "income": [m["income"] for m in tax_metrics["monthly_rows"]],
+        "expenses": [m["expenses_spent"] for m in tax_metrics["monthly_rows"]],
+        "net": [m["net_actual"] for m in tax_metrics["monthly_rows"]],
+    }
+
+    # Logged expenses (newest first, preserving original CSV index for edit/delete)
     expenses_rows = []
     for idx, row in expenses_df.iterrows():
+        amt = float(row["amount"])
+        bpct = int(row["business_pct"])
         expenses_rows.append(
             {
                 "id": int(idx),
                 "date": str(row["date"]),
                 "category": str(row["category"]),
                 "description": str(row["description"]),
-                "amount": float(row["amount"]),
+                "amount": amt,
+                "business_pct": bpct,
+                "deductible_amount": calc_deductible_amount(amt, bpct),
                 "receipt_filename": str(row["receipt_filename"]),
             }
         )
     expenses_rows.reverse()
 
-    # Manual income (newest first, preserving CSV index for deletion)
+    # Manual income (newest first, preserving original CSV index for deletion)
     income_rows = []
     for idx, row in income_df.iterrows():
         income_rows.append(
@@ -235,11 +291,10 @@ def dashboard():
     income_rows.reverse()
 
     # Imported Spark income (newest first, Delivery before Tips on the same day)
-    daily_hours_df = load_daily_hours()
-    hours_map = get_daily_hours_map(daily_hours_df)
-    total_hours = round(float(daily_hours_df["hours"].sum()), 2) if not daily_hours_df.empty else 0.0
-    gross_hourly = round(total_earnings / total_hours, 2) if total_hours > 0 else 0.0
-    net_hourly = round(net_profit / total_hours, 2) if total_hours > 0 else 0.0
+    hours_map = get_daily_hours_map(all_daily_hours_df)
+    total_hours = tax_metrics["total_hours"]
+    gross_hourly = tax_metrics["gross_hourly"]
+    net_hourly = tax_metrics["net_hourly_actual"]
 
     cat_priority = {"Delivery": 0, "Incentives": 1, "Other": 2, "Tips": 3}
     imported_rows = []
@@ -320,7 +375,8 @@ def dashboard():
             )
         mileage_rows.sort(key=lambda r: (r["week_ending"], r["id"]), reverse=True)
 
-    latest_odometer = get_latest_odometer(mileage_df)
+    # Always carry forward the latest odometer across all years so Jan 1 of a new year auto-fills
+    latest_odometer = get_latest_odometer(all_mileage_df)
 
     # Chart 3: Weekly Mileage Trend (chronological, aggregated by week_ending)
     if not mileage_df.empty:
@@ -372,25 +428,32 @@ def dashboard():
             reverse=True,
         )
 
-    expenses_picker = [
-        {
-            "id": r["id"],
-            "date": r["date"],
-            "date_display": format_us_date(r["date"]),
-            "category": r["category"],
-            "description": r["description"],
-            "amount": r["amount"],
-            "amount_display": format_currency(r["amount"]),
-            "has_receipt": bool(r["receipt_filename"]),
-        }
-        for r in expenses_rows
-    ]
+    # Manual expense picker uses all logged expenses so bulk review can match across years too
+    expenses_picker = []
+    for idx, row in all_expenses_df.iterrows():
+        expenses_picker.append(
+            {
+                "id": int(idx),
+                "date": str(row["date"]),
+                "date_display": format_us_date(str(row["date"])),
+                "category": str(row["category"]),
+                "description": str(row["description"]),
+                "amount": float(row["amount"]),
+                "amount_display": format_currency(float(row["amount"])),
+                "has_receipt": bool(str(row["receipt_filename"]).strip()),
+            }
+        )
+    expenses_picker.reverse()
     # Unattached expenses first (newest first), then already-attached expenses (newest first)
     expenses_picker.sort(key=lambda r: (1 if r["has_receipt"] else 0))
 
     return render_template(
         "dashboard.html",
         active_tab=active_tab,
+        selected_year=selected_year,
+        available_years=available_years,
+        tax_metrics=tax_metrics,
+        tax_metrics_json=json.dumps(tax_metrics),
         gemini_configured=scanner_prefs["has_api_key"],
         gemini_key_source=scanner_prefs["key_source"],
         scanner_engine=scanner_prefs["engine"],
@@ -408,6 +471,7 @@ def dashboard():
         spark_total=spark_total,
         manual_income_total=manual_income_total,
         total_expenses=total_expenses,
+        total_deductible_expenses=total_deductible_expenses,
         top_expense_category=top_expense_category,
         top_expense_amount=top_expense_amount,
         net_profit=net_profit,
@@ -432,6 +496,7 @@ def dashboard():
         mileage_rows=mileage_rows,
         cat_chart_json=json.dumps(cat_chart_data),
         overview_chart_json=json.dumps(overview_chart_data),
+        monthly_chart_json=json.dumps(monthly_chart_data),
         mileage_chart_json=json.dumps(mileage_chart_data),
         irs_mileage_rates_json=json.dumps(IRS_MILEAGE_RATES),
     )
@@ -455,6 +520,15 @@ def handle_add_expense():
         flash("Please enter a valid positive amount for the expense.", "error")
         return _redirect_tab("expenses")
 
+    raw_bpct = request.form.get("business_pct", "100").strip()
+    try:
+        business_pct = int(round(float(raw_bpct))) if raw_bpct else 100
+        if business_pct < 1 or business_pct > 100:
+            raise ValueError("Out of range")
+    except ValueError:
+        flash("Business use percentage must be between 1% and 100%.", "error")
+        return _redirect_tab("expenses")
+
     if not category or not description:
         flash("Category and description are required.", "error")
         return _redirect_tab("expenses")
@@ -468,8 +542,61 @@ def handle_add_expense():
         amount=amount,
         date_str=date_str,
         receipt_filename=receipt_filename,
+        business_pct=business_pct,
     )
-    flash(f"Added expense: {category} — {format_currency(amount)}", "success")
+    pct_note = f" ({business_pct}% business → {format_currency(calc_deductible_amount(amount, business_pct))} deductible)" if business_pct < 100 else ""
+    flash(f"Added expense: {category} — {format_currency(amount)}{pct_note}", "success")
+    return _redirect_tab("expenses")
+
+
+@app.route("/edit-expense/<int:row_id>", methods=["POST"])
+def handle_edit_expense(row_id: int):
+    category = request.form.get("category", "").strip()
+    custom_category = request.form.get("custom_category", "").strip()
+    if category == "__custom__" and custom_category:
+        category = custom_category
+
+    description = request.form.get("description", "").strip()
+    date_str = request.form.get("date", "").strip()
+
+    try:
+        amount = float(request.form.get("amount", "0"))
+        if amount <= 0:
+            raise ValueError("Amount must be greater than zero.")
+    except ValueError:
+        flash("Please enter a valid positive amount for the expense.", "error")
+        return _redirect_tab("expenses")
+
+    raw_bpct = request.form.get("business_pct", "100").strip()
+    try:
+        business_pct = int(round(float(raw_bpct))) if raw_bpct else 100
+        if business_pct < 1 or business_pct > 100:
+            raise ValueError("Out of range")
+    except ValueError:
+        flash("Business use percentage must be between 1% and 100%.", "error")
+        return _redirect_tab("expenses")
+
+    if not date_str or not category or not description:
+        flash("Date, category, and description are required to update an expense.", "error")
+        return _redirect_tab("expenses")
+
+    updated = update_expense(
+        row_index=row_id,
+        category=category,
+        description=description,
+        amount=amount,
+        date_str=date_str,
+        business_pct=business_pct,
+    )
+    if updated:
+        pct_note = f" ({business_pct}% business)" if business_pct < 100 else ""
+        flash(
+            f"Updated expense: {format_us_date(updated['date'])} — {updated['category']} — "
+            f"{updated['description']} ({format_currency(updated['amount'])}{pct_note}).",
+            "success",
+        )
+    else:
+        flash("Could not find that expense to update.", "error")
     return _redirect_tab("expenses")
 
 
@@ -719,129 +846,41 @@ def handle_upload_earnings():
 
 @app.route("/export-expenses", methods=["GET"])
 def export_expenses():
-    expenses_df = load_expenses()
-    mileage_df = load_mileage()
-    if expenses_df.empty and mileage_df.empty:
-        flash("No expenses or weekly mileage to export yet.", "error")
-        return redirect(url_for("dashboard"))
+    year_param = request.args.get("year", "all").strip().lower()
+    if year_param != "all" and not re.fullmatch(r"20\d{2}", year_param):
+        year_param = "all"
 
-    if not expenses_df.empty:
-        export_df = expenses_df.sort_values("date", ascending=True).copy()
-        export_df["date"] = export_df["date"].apply(format_us_date)
-        export_df = export_df.rename(
-            columns={
-                "date": "Date",
-                "category": "Category",
-                "description": "Description",
-                "amount": "Amount ($)",
-                "receipt_filename": "Receipt File",
-            }
-        )
-        summary_df = (
-            export_df.groupby("Category", as_index=False)["Amount ($)"]
-            .agg(Count="count", Total="sum")
-            .sort_values("Total", ascending=False)
-        )
-        grand_total = pd.DataFrame(
-            [
-                {
-                    "Category": "TOTAL",
-                    "Count": int(summary_df["Count"].sum()),
-                    "Total": round(float(summary_df["Total"].sum()), 2),
-                }
-            ]
-        )
-        summary_df = pd.concat([summary_df, grand_total], ignore_index=True)
-    else:
-        export_df = pd.DataFrame(
-            columns=["Date", "Category", "Description", "Amount ($)", "Receipt File"]
-        )
-        summary_df = pd.DataFrame(columns=["Category", "Count", "Total"])
+    output, metrics = build_tax_excel_bytes(year_filter=year_param)
+    if (
+        metrics["gross_income"] == 0
+        and metrics["total_expenses_spent"] == 0
+        and metrics["total_miles"] == 0
+    ):
+        flash("No income, expenses, or weekly mileage to export for the selected year yet.", "error")
+        return _redirect_tab("overview")
 
-    if not mileage_df.empty:
-        sorted_m = mileage_df.sort_values("week_ending", ascending=True).copy()
-        sorted_m["IRS Rate ($/mi)"] = sorted_m["week_ending"].apply(get_irs_mileage_rate)
-        sorted_m["Est. Deduction ($)"] = [
-            calc_mileage_deduction(b, r)
-            for b, r in zip(sorted_m["business_miles"], sorted_m["IRS Rate ($/mi)"])
-        ]
-        mileage_export_df = pd.DataFrame(
-            {
-                "Week Ending": sorted_m["week_ending"].apply(format_us_date),
-                "Start Odometer": [int(v) if str(v).isdigit() else "" for v in sorted_m["odometer_start"]],
-                "End Odometer": [int(v) if str(v).isdigit() else "" for v in sorted_m["odometer_end"]],
-                "Total Miles": sorted_m["total_miles"],
-                "Commute (%)": sorted_m["commute_pct"],
-                "Commute Miles": sorted_m["commute_miles"],
-                "Business Miles": sorted_m["business_miles"],
-                "IRS Rate ($/mi)": sorted_m["IRS Rate ($/mi)"],
-                "Est. Deduction ($)": sorted_m["Est. Deduction ($)"],
-                "Notes": sorted_m["notes"],
-            }
-        )
-        mileage_total = pd.DataFrame(
-            [
-                {
-                    "Week Ending": "TOTAL",
-                    "Start Odometer": "",
-                    "End Odometer": "",
-                    "Total Miles": int(mileage_export_df["Total Miles"].sum()),
-                    "Commute (%)": "",
-                    "Commute Miles": round(float(mileage_export_df["Commute Miles"].sum()), 2),
-                    "Business Miles": round(float(mileage_export_df["Business Miles"].sum()), 2),
-                    "IRS Rate ($/mi)": "",
-                    "Est. Deduction ($)": round(float(mileage_export_df["Est. Deduction ($)"].sum()), 2),
-                    "Notes": "",
-                }
-            ]
-        )
-        mileage_export_df = pd.concat([mileage_export_df, mileage_total], ignore_index=True)
-    else:
-        mileage_export_df = pd.DataFrame(
-            columns=[
-                "Week Ending",
-                "Start Odometer",
-                "End Odometer",
-                "Total Miles",
-                "Commute (%)",
-                "Commute Miles",
-                "Business Miles",
-                "IRS Rate ($/mi)",
-                "Est. Deduction ($)",
-                "Notes",
-            ]
-        )
-
-    output = io.BytesIO()
-    with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        export_df.to_excel(writer, sheet_name="All Expenses", index=False)
-        summary_df.to_excel(writer, sheet_name="Tax Summary", index=False)
-        mileage_export_df.to_excel(writer, sheet_name="Weekly Mileage", index=False)
-
-        for sheet_name in ("All Expenses", "Tax Summary", "Weekly Mileage"):
-            ws = writer.sheets[sheet_name]
-            for col in ws.columns:
-                max_len = max(len(str(cell.value or "")) for cell in col)
-                ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 42)
-            for row in ws.iter_rows(min_row=2):
-                for cell in row:
-                    header = ws.cell(row=1, column=cell.column).value
-                    if header in ("Amount ($)", "Total", "Est. Deduction ($)"):
-                        cell.number_format = "$#,##0.00"
-                    elif header == "IRS Rate ($/mi)" and isinstance(cell.value, (int, float)):
-                        cell.number_format = "$#,##0.000"
-                    elif header in ("Start Odometer", "End Odometer", "Total Miles") and isinstance(cell.value, (int, float)):
-                        cell.number_format = "#,##0"
-                    elif header in ("Commute Miles", "Business Miles") and isinstance(cell.value, (int, float)):
-                        cell.number_format = "#,##0.##"
-
-    output.seek(0)
+    year_tag = year_param if year_param != "all" else "AllYears"
     stamp = datetime.now().strftime("%Y-%m-%d")
     return send_file(
         output,
         as_attachment=True,
-        download_name=f"BeMyOwnBoss_Tax_Expenses_{stamp}.xlsx",
+        download_name=f"BeMyOwnBoss_Tax_Summary_{year_tag}_{stamp}.xlsx",
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@app.route("/export-accountant-packet", methods=["GET"])
+def export_accountant_packet():
+    year_param = request.args.get("year", "all").strip().lower()
+    if year_param != "all" and not re.fullmatch(r"20\d{2}", year_param):
+        year_param = "all"
+
+    buf, filename = build_accountant_packet_zip(year_filter=year_param)
+    return send_file(
+        buf,
+        as_attachment=True,
+        download_name=filename,
+        mimetype="application/zip",
     )
 
 

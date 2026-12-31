@@ -12,6 +12,19 @@ EXPENSE_CATEGORIES = [
     "Insurance",
 ]
 
+# Categories counted as Actual Vehicle Expenses for Schedule C Standard Mileage vs. Actual comparison
+VEHICLE_EXPENSE_CATEGORIES = {
+    "fuel",
+    "maintenance",
+    "insurance",
+    "gas",
+    "car wash",
+    "repairs",
+    "tires",
+    "auto",
+    "vehicle",
+}
+
 # Categories for income entries (manual and imported)
 INCOME_CATEGORIES = [
     "Delivery",

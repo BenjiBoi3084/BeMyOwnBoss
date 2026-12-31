@@ -30,7 +30,7 @@ from src.config import (
     UPLOADED_EARNINGS_FILE,
 )
 
-EXPENSE_COLUMNS = ["date", "category", "description", "amount", "receipt_filename"]
+EXPENSE_COLUMNS = ["date", "category", "description", "amount", "business_pct", "receipt_filename"]
 INCOME_COLUMNS = ["date", "category", "description", "amount"]
 IMPORTED_COLUMNS = ["row_key", "date", "category", "description", "trip_id", "amount", "source_file"]
 DAILY_HOURS_COLUMNS = ["date", "hours", "source"]
@@ -101,14 +101,31 @@ def _make_row_key(date_str: str, trip_id: str, category: str, description: str, 
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
 
 
+def _clean_business_pct(val) -> int:
+    if pd.isna(val) or str(val).strip() == "":
+        return 100
+    try:
+        pct = int(round(float(val)))
+        return max(1, min(100, pct))
+    except (ValueError, TypeError):
+        return 100
+
+
+def calc_deductible_amount(amount: float, business_pct: int = 100) -> float:
+    """Return rounded business-deductible dollar amount for an expense."""
+    pct = max(1, min(100, int(business_pct)))
+    return round(float(amount) * (pct / 100.0), 2)
+
+
 def load_expenses() -> pd.DataFrame:
     _ensure_dirs()
     if os.path.exists(EXPENSES_CSV):
         df = pd.read_csv(EXPENSES_CSV)
         for col in EXPENSE_COLUMNS:
             if col not in df.columns:
-                df[col] = ""
+                df[col] = 100 if col == "business_pct" else ""
         df["amount"] = pd.to_numeric(df["amount"], errors="coerce").fillna(0.0)
+        df["business_pct"] = df["business_pct"].apply(_clean_business_pct)
         df["receipt_filename"] = df["receipt_filename"].astype(object).fillna("").astype(str)
         return df[EXPENSE_COLUMNS]
     return pd.DataFrame(columns=EXPENSE_COLUMNS)
@@ -120,6 +137,7 @@ def add_expense(
     amount: float,
     date_str: str | None = None,
     receipt_filename: str = "",
+    business_pct: int = 100,
 ) -> None:
     _ensure_dirs()
     df = load_expenses()
@@ -128,10 +146,41 @@ def add_expense(
         "category": category.strip(),
         "description": description.strip(),
         "amount": round(float(amount), 2),
+        "business_pct": _clean_business_pct(business_pct),
         "receipt_filename": receipt_filename or "",
     }
     df = pd.concat([df, pd.DataFrame([new_row])], ignore_index=True)
     df.to_csv(EXPENSES_CSV, index=False)
+
+
+def update_expense(
+    row_index: int,
+    category: str,
+    description: str,
+    amount: float,
+    date_str: str,
+    business_pct: int = 100,
+) -> dict | None:
+    """Update an existing logged expense while preserving its attached receipt."""
+    df = load_expenses()
+    if 0 <= row_index < len(df):
+        df.at[row_index, "date"] = date_str.strip()
+        df.at[row_index, "category"] = category.strip()
+        df.at[row_index, "description"] = description.strip()
+        df.at[row_index, "amount"] = round(float(amount), 2)
+        df.at[row_index, "business_pct"] = _clean_business_pct(business_pct)
+        df.to_csv(EXPENSES_CSV, index=False)
+        row = df.iloc[row_index]
+        return {
+            "id": int(row_index),
+            "date": str(row["date"]),
+            "category": str(row["category"]),
+            "description": str(row["description"]),
+            "amount": float(row["amount"]),
+            "business_pct": int(row["business_pct"]),
+            "receipt_filename": str(row["receipt_filename"]),
+        }
+    return None
 
 
 def delete_expense(row_index: int) -> bool:

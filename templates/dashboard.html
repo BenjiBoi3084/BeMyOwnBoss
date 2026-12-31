@@ -900,6 +900,76 @@
             align-items: end;
             margin-bottom: 14px;
         }
+        .tax-est-controls {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+        }
+        .tax-est-controls select,
+        .tax-est-controls input {
+            width: auto;
+            padding: 6px 10px;
+            font-size: 0.82rem;
+        }
+        .tax-est-summary {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 14px;
+            padding: 10px 14px;
+            border-radius: 10px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            margin-bottom: 12px;
+            font-size: 0.86rem;
+        }
+        .tax-quarter-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 10px;
+        }
+        .tax-quarter-card {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 12px;
+        }
+        .tax-quarter-card .q-title {
+            font-size: 0.78rem;
+            font-weight: 700;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+        .tax-quarter-card .q-amount {
+            font-size: 1.25rem;
+            font-weight: 700;
+            margin: 4px 0;
+            color: var(--amber);
+        }
+        .tax-quarter-card .q-sub {
+            font-size: 0.76rem;
+            color: var(--muted);
+        }
+        .row-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: nowrap;
+        }
+        .btn-edit {
+            background: transparent;
+            color: var(--accent);
+            border: 1px solid var(--border);
+            padding: 4px 9px;
+            font-size: 0.78rem;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+        .btn-edit:hover {
+            border-color: var(--accent);
+            background: var(--surface-alt);
+        }
         .bulk-progress-box {
             background: var(--bg);
             border: 1px solid var(--border);
@@ -1017,7 +1087,7 @@
             }
         }
         @media (max-width: 720px) {
-            .filter-bar, .filter-bar-4, .filter-bar-expenses {
+            .filter-bar, .filter-bar-4, .filter-bar-expenses, .tax-quarter-grid {
                 grid-template-columns: 1fr 1fr;
             }
         }
@@ -1038,6 +1108,15 @@
             </div>
             <div class="header-actions">
                 <div class="theme-picker">
+                    <label for="year-select">Tax Year</label>
+                    <select id="year-select" aria-label="Tax year" onchange="changeTaxYear(this.value)">
+                        {% for yr in available_years %}
+                            <option value="{{ yr }}" {{ 'selected' if selected_year == yr else '' }}>{{ yr }}</option>
+                        {% endfor %}
+                        <option value="all" {{ 'selected' if selected_year == 'all' else '' }}>All Years</option>
+                    </select>
+                </div>
+                <div class="theme-picker">
                     <label for="theme-select">Theme</label>
                     <select id="theme-select" aria-label="Color theme" onchange="applyTheme(this.value)">
                         <option value="midnight">Midnight Slate</option>
@@ -1052,7 +1131,8 @@
                 <div class="menu-wrap">
                     <button type="button" class="hamburger-btn" id="hamburger-toggle" aria-label="Data menu" aria-expanded="false" onclick="toggleMenu(event)">&#9776;</button>
                     <div class="menu-dropdown hidden" id="hamburger-menu">
-                        <a href="{{ url_for('export_expenses') }}" class="menu-item" onclick="closeMenu()">&#128202; Export for Taxes (.xlsx)</a>
+                        <a href="{{ url_for('export_accountant_packet', year=selected_year) }}" class="menu-item" onclick="closeMenu()">&#128230; Accountant Tax Packet (.zip)</a>
+                        <a href="{{ url_for('export_expenses', year=selected_year) }}" class="menu-item" onclick="closeMenu()">&#128202; Export for Taxes (.xlsx)</a>
                         <a href="{{ url_for('backup_data') }}" class="menu-item" onclick="closeMenu()">&#128190; Backup All Data (.zip)</a>
                         <button type="button" class="menu-item" onclick="openRestoreModal()">&#128229; Restore Backup (.zip)</button>
                         <button type="button" class="menu-item" onclick="openScannerModal()">
@@ -1167,6 +1247,52 @@
             </div>
         </div>
 
+        <!-- Edit Expense Modal -->
+        <div class="modal-backdrop hidden" id="edit-expense-modal" onclick="if (event.target === this) closeEditExpenseModal()">
+            <div class="modal-card">
+                <h3>Edit Expense</h3>
+                <p>Update details below without losing any attached receipt.</p>
+                <form id="edit-expense-form" method="POST">
+                    <input type="hidden" name="active_tab" value="expenses">
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label for="edit-exp-date">Date</label>
+                            <input id="edit-exp-date" type="date" name="date" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="edit-exp-amount">Amount ($)</label>
+                            <input id="edit-exp-amount" type="number" name="amount" step="0.01" min="0.01" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="edit-exp-cat">Category</label>
+                            <select id="edit-exp-cat" name="category" onchange="toggleEditCustomCategory(this.value)">
+                                {% for cat in expense_categories %}
+                                    <option value="{{ cat }}">{{ cat }}</option>
+                                {% endfor %}
+                                <option value="__custom__">+ New Category...</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="edit-exp-bpct">Business Use (%)</label>
+                            <input id="edit-exp-bpct" type="number" name="business_pct" min="1" max="100" step="1" value="100" required>
+                        </div>
+                        <div class="form-group full hidden" id="edit-custom-cat-wrap">
+                            <label for="edit-custom-cat">New Category Name</label>
+                            <input id="edit-custom-cat" type="text" name="custom_category" placeholder="e.g., Car Wash">
+                        </div>
+                        <div class="form-group full">
+                            <label for="edit-exp-desc">Description</label>
+                            <input id="edit-exp-desc" type="text" name="description" required>
+                        </div>
+                    </div>
+                    <div class="modal-actions">
+                        <button type="button" class="btn-clear" onclick="closeEditExpenseModal()">Cancel</button>
+                        <button type="submit" class="btn btn-secondary">Save Changes</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
         <!-- Clear All Data Confirmation Modal -->
         <div class="modal-backdrop hidden" id="clear-modal" onclick="if (event.target === this) closeClearModal()">
             <div class="modal-card">
@@ -1206,7 +1332,9 @@
                 <div class="card">
                     <div class="kpi-label">Total Expenses</div>
                     <div class="kpi-value negative">{{ total_expenses | currency }}</div>
-                    <div class="kpi-sub">{{ expenses_rows | length }} logged expense{{ '' if (expenses_rows | length) == 1 else 's' }}</div>
+                    <div class="kpi-sub">
+                        {{ expenses_rows | length }} logged{% if total_deductible_expenses != total_expenses %} &middot; Deductible: {{ total_deductible_expenses | currency }}{% endif %}
+                    </div>
                 </div>
                 <div class="card">
                     <div class="kpi-label">Net Profit</div>
@@ -1243,12 +1371,13 @@
             </section>
 
             <section class="card quick-actions">
-                <span class="kpi-sub">Quick jump to log or manage records:</span>
+                <span class="kpi-sub">Quick actions ({{ 'All Years' if selected_year == 'all' else selected_year }}):</span>
                 <div class="quick-actions-group">
                     <button type="button" class="btn btn-pill-income" onclick="switchTab('income')">+ Log / Import Income</button>
                     <button type="button" class="btn btn-pill-mileage" onclick="switchTab('mileage')">+ Log Weekly Mileage</button>
                     <button type="button" class="btn btn-pill-expense" onclick="switchTab('expenses')">+ Log Expense</button>
-                    <a href="{{ url_for('export_expenses') }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
+                    <a href="{{ url_for('export_expenses', year=selected_year) }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
+                    <a href="{{ url_for('export_accountant_packet', year=selected_year) }}" class="btn btn-secondary">&#128230; Accountant Packet (.zip)</a>
                 </div>
             </section>
 
@@ -1261,6 +1390,37 @@
                     <h2>Expenses by Category</h2>
                     <div id="chart-categories" class="chart-box"></div>
                 </div>
+            </section>
+
+            <section class="card full-card">
+                <div class="card-header">
+                    <div>
+                        <h2>Monthly Earnings vs. Expenses</h2>
+                        <span class="kpi-sub">Month-by-month gross income, expenses, and net profit</span>
+                    </div>
+                    <span class="badge">{{ 'All Years' if selected_year == 'all' else selected_year }}</span>
+                </div>
+                <div id="chart-monthly" class="chart-box-tall"></div>
+            </section>
+
+            <section class="card full-card">
+                <div class="card-header">
+                    <div>
+                        <h2>Quarterly Estimated Tax Set-Aside</h2>
+                        <span class="kpi-sub">Planning estimate for 1099 self-employment &amp; income taxes — always confirm exact payments with your CPA.</span>
+                    </div>
+                    <div class="tax-est-controls">
+                        <label for="tax-method-select" style="margin:0;">Deduction</label>
+                        <select id="tax-method-select" onchange="updateTaxEstimator()">
+                            <option value="std_mileage" {{ 'selected' if tax_metrics.recommended_vehicle_method == 'Standard Mileage' else '' }}>Standard Mileage (Est. {{ tax_metrics.est_mileage_deduction | currency }})</option>
+                            <option value="actual" {{ 'selected' if tax_metrics.recommended_vehicle_method != 'Standard Mileage' else '' }}>Actual Expenses ({{ tax_metrics.total_deductible_expenses | currency }})</option>
+                        </select>
+                        <label for="tax-rate-input" style="margin:0;">Est. Rate %</label>
+                        <input id="tax-rate-input" type="number" min="5" max="50" step="1" value="22" style="width: 68px;" oninput="updateTaxEstimator()">
+                    </div>
+                </div>
+                <div id="tax-est-summary" class="tax-est-summary"></div>
+                <div id="tax-quarter-grid" class="tax-quarter-grid"></div>
             </section>
 
             <section class="card full-card">
@@ -1572,7 +1732,7 @@
                 <div class="card">
                     <div class="card-header">
                         <h2>Weekly Mileage Log</h2>
-                        <a href="{{ url_for('export_expenses') }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
+                        <a href="{{ url_for('export_expenses', year=selected_year) }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
                     </div>
                     {% if mileage_rows %}
                         <div class="filter-bar filter-bar-4">
@@ -1684,7 +1844,9 @@
                 <div class="card">
                     <div class="kpi-label">Total Expenses</div>
                     <div class="kpi-value negative">{{ total_expenses | currency }}</div>
-                    <div class="kpi-sub">{{ expenses_rows | length }} logged expense{{ '' if (expenses_rows | length) == 1 else 's' }}</div>
+                    <div class="kpi-sub">
+                        {{ expenses_rows | length }} logged{% if total_deductible_expenses != total_expenses %} &middot; Deductible: {{ total_deductible_expenses | currency }}{% endif %}
+                    </div>
                 </div>
                 <div class="card">
                     <div class="kpi-label">Top Category</div>
@@ -1718,7 +1880,7 @@
                                 <label for="exp-amount">Amount ($)</label>
                                 <input id="exp-amount" type="number" name="amount" step="0.01" min="0.01" placeholder="25.00" required>
                             </div>
-                            <div class="form-group full">
+                            <div class="form-group">
                                 <label for="exp-cat">Category</label>
                                 <select id="exp-cat" name="category" onchange="toggleCustomCategory(this.value)">
                                     {% for cat in expense_categories %}
@@ -1726,6 +1888,10 @@
                                     {% endfor %}
                                     <option value="__custom__">+ New Category...</option>
                                 </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="exp-bpct" title="Use 100% for work-only expenses, or a lower % for shared personal/work bills like a personal phone plan">Business Use (%)</label>
+                                <input id="exp-bpct" type="number" name="business_pct" min="1" max="100" step="1" value="100" required>
                             </div>
                             <div class="form-group full hidden" id="custom-cat-wrap">
                                 <label for="custom-cat">New Category Name</label>
@@ -1757,7 +1923,7 @@
                 <div class="card">
                     <div class="card-header">
                         <h2>Logged Expenses</h2>
-                        <a href="{{ url_for('export_expenses') }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
+                        <a href="{{ url_for('export_expenses', year=selected_year) }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
                     </div>
                     {% if expenses_rows %}
                         <div class="filter-bar filter-bar-expenses">
@@ -1834,12 +2000,30 @@
                                                     <button type="button" class="receipt-link" style="background:none;border:none;padding:0;cursor:pointer;font-size:inherit;opacity:0.75;" onclick="triggerRowReceiptUpload({{ row.id }})">+ Attach receipt</button>
                                                 {% endif %}
                                             </td>
-                                            <td class="negative">{{ row.amount | currency }}</td>
+                                            <td class="negative">
+                                                {{ row.amount | currency }}
+                                                {% if row.business_pct < 100 %}
+                                                    <br><span class="hours-tag" title="Deductible business portion">{{ row.business_pct }}% biz &middot; {{ row.deductible_amount | currency }}</span>
+                                                {% endif %}
+                                            </td>
                                             <td>
-                                                <form action="{{ url_for('handle_delete_expense', row_id=row.id) }}" method="POST">
-                                                    <input type="hidden" name="active_tab" value="expenses">
-                                                    <button type="submit" class="btn-delete">Delete</button>
-                                                </form>
+                                                <div class="row-actions">
+                                                    <button
+                                                        type="button"
+                                                        class="btn-edit"
+                                                        data-id="{{ row.id }}"
+                                                        data-date="{{ row.date }}"
+                                                        data-category="{{ row.category }}"
+                                                        data-description="{{ row.description }}"
+                                                        data-amount="{{ '%.2f' | format(row.amount) }}"
+                                                        data-business-pct="{{ row.business_pct }}"
+                                                        onclick="openEditExpenseModal(this)"
+                                                    >Edit</button>
+                                                    <form action="{{ url_for('handle_delete_expense', row_id=row.id) }}" method="POST">
+                                                        <input type="hidden" name="active_tab" value="expenses">
+                                                        <button type="submit" class="btn-delete">Delete</button>
+                                                    </form>
+                                                </div>
                                             </td>
                                         </tr>
                                     {% endfor %}
@@ -2055,9 +2239,12 @@
 
     <script>
         const VALID_TABS = ["overview", "income", "mileage", "expenses"];
+        const SELECTED_YEAR = {{ selected_year | tojson }};
         const catData = {{ cat_chart_json | safe }};
         const overviewData = {{ overview_chart_json | safe }};
+        const monthlyData = {{ monthly_chart_json | safe }};
         const mileageData = {{ mileage_chart_json | safe }};
+        const taxMetrics = {{ tax_metrics_json | safe }};
         const irsMileageRates = {{ irs_mileage_rates_json | safe }};
         const EXPENSE_CATEGORIES_LIST = {{ expense_categories | tojson }};
         const TODAY_ISO = {{ today | tojson }};
@@ -2066,6 +2253,23 @@
         let currentBulkStatus = {{ bulk_status_json | safe }};
         let lastReviewSignature = "";
         let bulkPollTimer = null;
+
+        function getActiveTabName() {
+            const active = document.querySelector(".nav-tab.active");
+            return active ? active.dataset.tab : "overview";
+        }
+
+        function buildDashboardUrl(tabName, yearVal) {
+            const params = new URLSearchParams();
+            if (tabName && tabName !== "overview") params.set("tab", tabName);
+            if (yearVal) params.set("year", yearVal);
+            const qs = params.toString();
+            return qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+        }
+
+        function changeTaxYear(yearVal) {
+            window.location.href = buildDashboardUrl(getActiveTabName(), yearVal);
+        }
 
         function switchTab(tabName) {
             const target = VALID_TABS.includes(tabName) ? tabName : "overview";
@@ -2078,7 +2282,7 @@
                 panel.classList.toggle("active", panel.id === `tab-${target}`);
             });
 
-            const newUrl = target === "overview" ? window.location.pathname : `${window.location.pathname}?tab=${target}`;
+            const newUrl = buildDashboardUrl(target, SELECTED_YEAR);
             if (window.history && window.history.replaceState) {
                 window.history.replaceState(null, "", newUrl);
             }
@@ -2144,6 +2348,50 @@
                 marker: { color: barColors }
             }], baseLayout, { responsive: true, displayModeBar: false });
 
+            if (monthlyData.months && monthlyData.months.length > 0) {
+                const monthlyLayout = {
+                    ...baseLayout,
+                    barmode: "group",
+                    margin: { t: 24, r: 16, b: 56, l: 58 },
+                    xaxis: {
+                        gridcolor: gridColor,
+                        type: "category",
+                        tickangle: -30,
+                        automargin: true
+                    },
+                    yaxis: { gridcolor: gridColor, tickprefix: "$" },
+                    legend: { orientation: "h", y: 1.12, x: 0 }
+                };
+                Plotly.react("chart-monthly", [
+                    {
+                        name: "Gross Income",
+                        x: monthlyData.months,
+                        y: monthlyData.income,
+                        type: "bar",
+                        marker: { color: greenColor }
+                    },
+                    {
+                        name: "Expenses",
+                        x: monthlyData.months,
+                        y: monthlyData.expenses,
+                        type: "bar",
+                        marker: { color: redColor }
+                    },
+                    {
+                        name: "Net Profit",
+                        x: monthlyData.months,
+                        y: monthlyData.net,
+                        type: "scatter",
+                        mode: "lines+markers",
+                        line: { color: accentColor, width: 2.5 },
+                        marker: { color: accentColor, size: 7 }
+                    }
+                ], monthlyLayout, { responsive: true, displayModeBar: false });
+            } else {
+                const mEl = document.getElementById("chart-monthly");
+                if (mEl) mEl.innerHTML = '<div class="empty">Import Spark income or log expenses to see monthly trends.</div>';
+            }
+
             if (mileageData.weeks.length > 0) {
                 const mileageLayout = {
                     ...baseLayout,
@@ -2178,6 +2426,91 @@
             } else {
                 document.getElementById("chart-mileage").innerHTML = '<div class="empty">Log your first weekly mileage entry to see the weekly trend.</div>';
             }
+        }
+
+        function updateTaxEstimator() {
+            const summaryEl = document.getElementById("tax-est-summary");
+            const gridEl = document.getElementById("tax-quarter-grid");
+            if (!summaryEl || !gridEl) return;
+
+            const method = document.getElementById("tax-method-select")?.value || "std_mileage";
+            const rateInput = document.getElementById("tax-rate-input");
+            let ratePct = parseFloat(rateInput?.value || "22");
+            if (Number.isNaN(ratePct) || ratePct < 1) ratePct = 22;
+            if (ratePct > 60) ratePct = 60;
+            try {
+                localStorage.setItem("bmob_tax_rate", String(ratePct));
+            } catch (_) {}
+
+            const annualNet = method === "std_mileage"
+                ? Number(taxMetrics.net_std_mileage || 0)
+                : Number(taxMetrics.net_actual || 0);
+            const annualTax = Math.max(0, Math.round(annualNet * (ratePct / 100) * 100) / 100);
+            const dedLabel = method === "std_mileage"
+                ? `Standard Mileage (${formatMoney(Number(taxMetrics.est_mileage_deduction || 0))}) + Non-Vehicle (${formatMoney(Number(taxMetrics.non_vehicle_deductible_expenses || 0))})`
+                : `All Deductible Expenses (${formatMoney(Number(taxMetrics.total_deductible_expenses || 0))})`;
+
+            summaryEl.innerHTML = `
+                <div><strong>Est. Taxable Net Profit:</strong> <span class="${annualNet >= 0 ? "positive" : "negative"}">${formatMoney(annualNet)}</span></div>
+                <div><strong>Full-Year Est. Tax Reserve (${ratePct}%):</strong> <strong style="color:var(--amber);">${formatMoney(annualTax)}</strong></div>
+                <div class="kpi-sub" style="margin:0;">Deductions used: ${escapeHtml(dedLabel)}</div>
+            `;
+
+            const quarters = taxMetrics.quarterly_rows || [];
+            gridEl.innerHTML = quarters.map((q) => {
+                const qNet = method === "std_mileage" ? Number(q.net_std_mileage || 0) : Number(q.net_actual || 0);
+                const qTax = Math.max(0, Math.round(qNet * (ratePct / 100) * 100) / 100);
+                return `
+                    <div class="tax-quarter-card">
+                        <div class="q-title">${escapeHtml(q.quarter)} (${escapeHtml(q.span)}) &middot; Due ${escapeHtml(q.due)}</div>
+                        <div class="q-amount">${formatMoney(qTax)}</div>
+                        <div class="q-sub">Income: ${formatMoney(Number(q.income || 0))} &middot; Net: ${formatMoney(qNet)}</div>
+                    </div>
+                `;
+            }).join("");
+        }
+
+        function toggleEditCustomCategory(val) {
+            const wrap = document.getElementById("edit-custom-cat-wrap");
+            const input = document.getElementById("edit-custom-cat");
+            if (!wrap || !input) return;
+            if (val === "__custom__") {
+                wrap.classList.remove("hidden");
+                input.required = true;
+            } else {
+                wrap.classList.add("hidden");
+                input.required = false;
+                input.value = "";
+            }
+        }
+
+        function openEditExpenseModal(btn) {
+            const form = document.getElementById("edit-expense-form");
+            if (!form) return;
+            const id = btn.dataset.id;
+            form.action = `/edit-expense/${id}`;
+            document.getElementById("edit-exp-date").value = btn.dataset.date || "";
+            document.getElementById("edit-exp-amount").value = btn.dataset.amount || "";
+            document.getElementById("edit-exp-bpct").value = btn.dataset.businessPct || "100";
+            document.getElementById("edit-exp-desc").value = btn.dataset.description || "";
+            const catSel = document.getElementById("edit-exp-cat");
+            const targetCat = btn.dataset.category || "";
+            if (catSel) {
+                const opt = Array.from(catSel.options).find((o) => o.value === targetCat);
+                if (opt) {
+                    catSel.value = opt.value;
+                    toggleEditCustomCategory(opt.value);
+                } else {
+                    catSel.value = "__custom__";
+                    toggleEditCustomCategory("__custom__");
+                    document.getElementById("edit-custom-cat").value = targetCat;
+                }
+            }
+            document.getElementById("edit-expense-modal").classList.remove("hidden");
+        }
+
+        function closeEditExpenseModal() {
+            document.getElementById("edit-expense-modal").classList.add("hidden");
         }
 
         function toggleCustomCategory(val) {
@@ -2625,12 +2958,13 @@
                 const fd = new FormData();
                 fd.append("receipt", fileInput.files[0]);
                 fd.append("active_tab", "expenses");
+                fd.append("active_year", SELECTED_YEAR);
                 await fetch(`/attach-receipt/${rowId}`, {
                     method: "POST",
                     body: fd,
                     redirect: "manual"
                 });
-                window.location.href = "/?tab=expenses";
+                window.location.href = buildDashboardUrl("expenses", SELECTED_YEAR);
             } catch (err) {
                 if (btn) {
                     btn.disabled = false;
@@ -3278,7 +3612,7 @@
                     body: JSON.stringify({ decisions })
                 });
                 if (resp.ok) {
-                    window.location.href = "/?tab=expenses";
+                    window.location.href = buildDashboardUrl("expenses", SELECTED_YEAR);
                     return;
                 }
                 const data = await resp.json().catch(() => ({}));
@@ -3289,17 +3623,34 @@
             }
         }
 
-        // Initialize theme selector, bulk queue & charts
+        // Automatically preserve the active Tax Year on every POST form submission
+        document.addEventListener("submit", (e) => {
+            const form = e.target;
+            if (!form || String(form.method || "").toUpperCase() !== "POST") return;
+            if (!form.querySelector('input[name="active_year"]')) {
+                const hidden = document.createElement("input");
+                hidden.type = "hidden";
+                hidden.name = "active_year";
+                hidden.value = SELECTED_YEAR;
+                form.appendChild(hidden);
+            }
+        });
+
+        // Initialize theme selector, tax estimator, bulk queue & charts
         (function init() {
             let saved = "midnight";
             try {
                 saved = localStorage.getItem("bmob_theme") || "midnight";
+                const savedRate = localStorage.getItem("bmob_tax_rate");
+                const rateEl = document.getElementById("tax-rate-input");
+                if (savedRate && rateEl) rateEl.value = savedRate;
             } catch (_) {}
             const sel = document.getElementById("theme-select");
             if (sel) sel.value = saved;
             document.documentElement.dataset.theme = saved;
             toggleModalModelVisibility();
             toggleBulkPacingVisibility();
+            updateTaxEstimator();
             renderBulkStatus(currentBulkStatus);
             renderCharts();
         })();
