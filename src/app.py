@@ -274,9 +274,9 @@ def dashboard():
                 "receipt_filename": str(row["receipt_filename"]),
             }
         )
-    expenses_rows.reverse()
+    expenses_rows.sort(key=lambda r: (r["date"], r["id"]), reverse=True)
 
-    # Manual income (newest first, preserving original CSV index for deletion)
+    # Manual income (newest date first, preserving original CSV index for deletion)
     income_rows = []
     for idx, row in income_df.iterrows():
         income_rows.append(
@@ -288,7 +288,7 @@ def dashboard():
                 "amount": float(row["amount"]),
             }
         )
-    income_rows.reverse()
+    income_rows.sort(key=lambda r: (r["date"], r["id"]), reverse=True)
 
     # Imported Spark income (newest first, Delivery before Tips on the same day)
     hours_map = get_daily_hours_map(all_daily_hours_df)
@@ -443,8 +443,8 @@ def dashboard():
                 "has_receipt": bool(str(row["receipt_filename"]).strip()),
             }
         )
-    expenses_picker.reverse()
-    # Unattached expenses first (newest first), then already-attached expenses (newest first)
+    expenses_picker.sort(key=lambda r: (r["date"], r["id"]), reverse=True)
+    # Unattached expenses first (newest date first), then already-attached expenses (newest date first)
     expenses_picker.sort(key=lambda r: (1 if r["has_receipt"] else 0))
 
     return render_template(

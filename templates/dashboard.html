@@ -16,6 +16,7 @@
     <style>
         :root,
         [data-theme="midnight"] {
+            color-scheme: dark;
             --bg: #0f172a;
             --surface: #1e293b;
             --surface-alt: #263349;
@@ -107,6 +108,7 @@
             --flash-error-text: #fecdd3;
         }
         [data-theme="light"] {
+            color-scheme: light;
             --bg: #f1f5f9;
             --surface: #ffffff;
             --surface-alt: #f8fafc;
@@ -125,6 +127,7 @@
             --flash-error-text: #991b1b;
         }
         [data-theme="ocean"] {
+            color-scheme: light;
             --bg: #e0f2fe;
             --surface: #ffffff;
             --surface-alt: #f0f9ff;
@@ -542,6 +545,51 @@
             letter-spacing: 0.05em;
             z-index: 1;
         }
+        input[type="date"]::-webkit-calendar-picker-indicator,
+        input[type="month"]::-webkit-calendar-picker-indicator {
+            cursor: pointer;
+            opacity: 0.88;
+            transition: opacity 0.15s ease;
+        }
+        input[type="date"]::-webkit-calendar-picker-indicator:hover,
+        input[type="month"]::-webkit-calendar-picker-indicator:hover {
+            opacity: 1;
+        }
+        .sort-btn {
+            background: none;
+            border: none;
+            padding: 0;
+            margin: 0;
+            font: inherit;
+            color: inherit;
+            text-transform: inherit;
+            letter-spacing: inherit;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            white-space: nowrap;
+            transition: color 0.15s ease;
+        }
+        .sort-btn:hover {
+            color: var(--text);
+        }
+        .sort-btn.active {
+            color: var(--accent);
+        }
+        .sort-icon {
+            font-size: 0.72rem;
+            opacity: 0.45;
+            line-height: 1;
+        }
+        .sort-btn:hover .sort-icon {
+            opacity: 0.85;
+        }
+        .sort-btn.active .sort-icon {
+            opacity: 1;
+            color: var(--accent);
+        }
+
         .badge {
             display: inline-block;
             padding: 2px 8px;
@@ -1407,7 +1455,7 @@
                 <div class="card-header">
                     <div>
                         <h2>Quarterly Estimated Tax Set-Aside</h2>
-                        <span class="kpi-sub">Planning estimate for 1099 self-employment &amp; income taxes — always confirm exact payments with your CPA.</span>
+                        <span class="kpi-sub">Splits 1099 <strong>Self-Employment Tax (~14.13% effective)</strong> and <strong>Est. Income Tax</strong> — optional 2025–2028 <em>No Tax on Tips</em> deduction applies to federal income tax only (SE tax still applies). Always confirm with your CPA.</span>
                     </div>
                     <div class="tax-est-controls">
                         <label for="tax-method-select" style="margin:0;">Deduction</label>
@@ -1415,8 +1463,12 @@
                             <option value="std_mileage" {{ 'selected' if tax_metrics.recommended_vehicle_method == 'Standard Mileage' else '' }}>Standard Mileage (Est. {{ tax_metrics.est_mileage_deduction | currency }})</option>
                             <option value="actual" {{ 'selected' if tax_metrics.recommended_vehicle_method != 'Standard Mileage' else '' }}>Actual Expenses ({{ tax_metrics.total_deductible_expenses | currency }})</option>
                         </select>
-                        <label for="tax-rate-input" style="margin:0;">Est. Rate %</label>
-                        <input id="tax-rate-input" type="number" min="5" max="50" step="1" value="22" style="width: 68px;" oninput="updateTaxEstimator()">
+                        <label for="tax-rate-input" style="margin:0;" title="Your estimated federal + state income tax rate applied on top of 14.13% effective self-employment tax">Income Tax %</label>
+                        <input id="tax-rate-input" type="number" min="0" max="45" step="1" value="10" style="width: 64px;" oninput="updateTaxEstimator()">
+                        <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:0.82rem;color:var(--text);" title="Federal No Tax on Tips deduction (2025–2028): deducts up to $25,000 in qualified customer tips (capped at Net Profit) from income tax; 15.3% SE tax still applies">
+                            <input id="tax-no-tips-check" type="checkbox" {{ 'checked' if (selected_year in ('2025', '2026', '2027', '2028', 'all')) else '' }} onchange="updateTaxEstimator()">
+                            No Tax on Tips (2025–2028)
+                        </label>
                     </div>
                 </div>
                 <div id="tax-est-summary" class="tax-est-summary"></div>
@@ -1549,19 +1601,19 @@
                             <input type="hidden" name="active_tab" value="income">
                             <input type="hidden" id="bulk-hours-payload" name="hours_json" value="{}">
                         </form>
-                        <table>
+                        <table id="imported-income-table" data-sort-key="date" data-sort-dir="desc">
                             <thead>
                                 <tr>
-                                    <th>Date</th>
-                                    <th>Category</th>
-                                    <th>Description</th>
+                                    <th aria-sort="descending"><button type="button" class="sort-btn active" onclick="sortTable('imported-income-table', 'date', 'str', this)">Date <span class="sort-icon">&#9660;</span></button></th>
+                                    <th><button type="button" class="sort-btn" onclick="sortTable('imported-income-table', 'category', 'str', this)">Category <span class="sort-icon">&#8693;</span></button></th>
+                                    <th><button type="button" class="sort-btn" onclick="sortTable('imported-income-table', 'sortDesc', 'str', this)">Description <span class="sort-icon">&#8693;</span></button></th>
                                     <th>
                                         <span class="hours-th">
-                                            Hours Worked
+                                            <button type="button" class="sort-btn" onclick="sortTable('imported-income-table', 'hours', 'num', this)">Hours Worked <span class="sort-icon">&#8693;</span></button>
                                             <button type="button" id="btn-save-all-hours" class="btn-save-all" onclick="saveAllHours()">Save All</button>
                                         </span>
                                     </th>
-                                    <th>Amount</th>
+                                    <th><button type="button" class="sort-btn" onclick="sortTable('imported-income-table', 'amount', 'num', this)">Amount <span class="sort-icon">&#8693;</span></button></th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -1569,7 +1621,9 @@
                                     <tr
                                         class="imported-row"
                                         data-date="{{ row.date }}"
-                                        data-category="{{ row.category }}"
+                                        data-category="{{ row.category | lower }}"
+                                        data-sort-desc="{{ row.description | lower }}"
+                                        data-hours="{{ row.hours_worked }}"
                                         data-search="{{ (row.date ~ ' ' ~ (row.date | us_date) ~ ' ' ~ row.description ~ ' ' ~ row.category) | lower }}"
                                         data-amount="{{ row.amount }}"
                                     >
@@ -1759,21 +1813,21 @@
                                 <input type="hidden" name="active_tab" value="mileage">
                                 <input type="hidden" id="bulk-commute-payload" name="commute_json" value="{}">
                             </form>
-                            <table>
+                            <table id="mileage-table" data-sort-key="date" data-sort-dir="desc">
                                 <thead>
                                     <tr>
-                                        <th>Week Ending</th>
-                                        <th>Odometer</th>
-                                        <th>Total</th>
+                                        <th aria-sort="descending"><button type="button" class="sort-btn active" onclick="sortTable('mileage-table', 'date', 'str', this)">Week Ending <span class="sort-icon">&#9660;</span></button></th>
+                                        <th><button type="button" class="sort-btn" onclick="sortTable('mileage-table', 'odometer', 'num', this)">Odometer <span class="sort-icon">&#8693;</span></button></th>
+                                        <th><button type="button" class="sort-btn" onclick="sortTable('mileage-table', 'total', 'num', this)">Total <span class="sort-icon">&#8693;</span></button></th>
                                         <th>
                                             <span class="hours-th">
-                                                Commute
+                                                <button type="button" class="sort-btn" onclick="sortTable('mileage-table', 'commute', 'num', this)">Commute <span class="sort-icon">&#8693;</span></button>
                                                 <button type="button" id="btn-save-all-commute" class="btn-save-all" onclick="saveAllCommute()">Save All</button>
                                             </span>
                                         </th>
-                                        <th>Business</th>
-                                        <th>Est. IRS</th>
-                                        <th>Notes</th>
+                                        <th><button type="button" class="sort-btn" onclick="sortTable('mileage-table', 'business', 'num', this)">Business <span class="sort-icon">&#8693;</span></button></th>
+                                        <th><button type="button" class="sort-btn" onclick="sortTable('mileage-table', 'deduction', 'num', this)">Est. IRS <span class="sort-icon">&#8693;</span></button></th>
+                                        <th><button type="button" class="sort-btn" onclick="sortTable('mileage-table', 'notes', 'str', this)">Notes <span class="sort-icon">&#8693;</span></button></th>
                                         <th></th>
                                     </tr>
                                 </thead>
@@ -1782,6 +1836,9 @@
                                         <tr
                                             class="mileage-row"
                                             data-date="{{ row.week_ending }}"
+                                            data-odometer="{{ row.odometer_end if row.odometer_end is not none else -1 }}"
+                                            data-commute="{{ row.commute_pct }}"
+                                            data-notes="{{ (row.notes or '') | lower }}"
                                             data-search="{{ (row.week_ending ~ ' ' ~ (row.week_ending | us_date) ~ ' ' ~ (row.odometer_start or '') ~ ' ' ~ (row.odometer_end or '') ~ ' ' ~ row.notes) | lower }}"
                                             data-total="{{ row.total_miles }}"
                                             data-business="{{ row.business_miles }}"
@@ -1967,13 +2024,13 @@
                                 <input type="hidden" name="active_tab" value="expenses">
                                 <input id="row-receipt-input" type="file" name="receipt" accept="image/*,.heic,.heif,.pdf" onchange="submitRowReceiptUpload()">
                             </form>
-                            <table id="expenses-table">
+                            <table id="expenses-table" data-sort-key="date" data-sort-dir="desc">
                                 <thead>
                                     <tr>
-                                        <th>Date</th>
-                                        <th>Category</th>
-                                        <th>Description</th>
-                                        <th>Amount</th>
+                                        <th aria-sort="descending"><button type="button" class="sort-btn active" onclick="sortTable('expenses-table', 'date', 'str', this)">Date <span class="sort-icon">&#9660;</span></button></th>
+                                        <th><button type="button" class="sort-btn" onclick="sortTable('expenses-table', 'category', 'str', this)">Category <span class="sort-icon">&#8693;</span></button></th>
+                                        <th><button type="button" class="sort-btn" onclick="sortTable('expenses-table', 'sortDesc', 'str', this)">Description <span class="sort-icon">&#8693;</span></button></th>
+                                        <th><button type="button" class="sort-btn" onclick="sortTable('expenses-table', 'amount', 'num', this)">Amount <span class="sort-icon">&#8693;</span></button></th>
                                         <th></th>
                                     </tr>
                                 </thead>
@@ -1983,6 +2040,7 @@
                                             class="expense-row"
                                             data-date="{{ row.date }}"
                                             data-category="{{ row.category }}"
+                                            data-sort-desc="{{ row.description | lower }}"
                                             data-description="{{ (row.date ~ ' ' ~ (row.date | us_date) ~ ' ' ~ row.description) | lower }}"
                                             data-amount="{{ row.amount }}"
                                             data-has-receipt="{{ '1' if row.receipt_filename else '0' }}"
@@ -2433,38 +2491,70 @@
             const gridEl = document.getElementById("tax-quarter-grid");
             if (!summaryEl || !gridEl) return;
 
+            const SE_EFFECTIVE_RATE = 0.9235 * 0.153; // 15.3% SE tax on 92.35% of Schedule C net profit (~14.13%)
+            const TIP_DEDUCTION_CAP = 25000;
+
             const method = document.getElementById("tax-method-select")?.value || "std_mileage";
             const rateInput = document.getElementById("tax-rate-input");
-            let ratePct = parseFloat(rateInput?.value || "22");
-            if (Number.isNaN(ratePct) || ratePct < 1) ratePct = 22;
-            if (ratePct > 60) ratePct = 60;
+            const noTipsCheck = document.getElementById("tax-no-tips-check");
+            const applyTipRule = Boolean(noTipsCheck?.checked);
+
+            let incomeRatePct = parseFloat(rateInput?.value ?? "10");
+            if (Number.isNaN(incomeRatePct) || incomeRatePct < 0) incomeRatePct = 0;
+            if (incomeRatePct > 45) incomeRatePct = 45;
             try {
-                localStorage.setItem("bmob_tax_rate", String(ratePct));
+                localStorage.setItem("bmob_income_tax_rate", String(incomeRatePct));
+                localStorage.setItem("bmob_no_tax_on_tips", applyTipRule ? "1" : "0");
             } catch (_) {}
 
             const annualNet = method === "std_mileage"
                 ? Number(taxMetrics.net_std_mileage || 0)
                 : Number(taxMetrics.net_actual || 0);
-            const annualTax = Math.max(0, Math.round(annualNet * (ratePct / 100) * 100) / 100);
-            const dedLabel = method === "std_mileage"
-                ? `Standard Mileage (${formatMoney(Number(taxMetrics.est_mileage_deduction || 0))}) + Non-Vehicle (${formatMoney(Number(taxMetrics.non_vehicle_deductible_expenses || 0))})`
-                : `All Deductible Expenses (${formatMoney(Number(taxMetrics.total_deductible_expenses || 0))})`;
+            const positiveNet = Math.max(0, annualNet);
+            const qualifiedTips = Math.max(0, Number(taxMetrics.qualified_tips_total || 0));
+            const tipDeduction = applyTipRule
+                ? Math.min(qualifiedTips, TIP_DEDUCTION_CAP, positiveNet)
+                : 0;
+            const taxableForIncome = Math.max(0, positiveNet - tipDeduction);
+
+            const annualSeTax = Math.round(positiveNet * SE_EFFECTIVE_RATE * 100) / 100;
+            const annualIncomeTax = Math.round(taxableForIncome * (incomeRatePct / 100) * 100) / 100;
+            const annualTotalTax = Math.round((annualSeTax + annualIncomeTax) * 100) / 100;
+            const estTipSavings = Math.round(tipDeduction * (incomeRatePct / 100) * 100) / 100;
+
+            const tipBadge = applyTipRule
+                ? `<div><strong>Tip Deduction Applied:</strong> <span class="positive">${formatMoney(tipDeduction)}</span> <span class="kpi-sub">(of ${formatMoney(qualifiedTips)} tips; saves ~${formatMoney(estTipSavings)})</span></div>`
+                : `<div><strong>Qualified Tips:</strong> ${formatMoney(qualifiedTips)} <span class="kpi-sub">(tip deduction off)</span></div>`;
 
             summaryEl.innerHTML = `
-                <div><strong>Est. Taxable Net Profit:</strong> <span class="${annualNet >= 0 ? "positive" : "negative"}">${formatMoney(annualNet)}</span></div>
-                <div><strong>Full-Year Est. Tax Reserve (${ratePct}%):</strong> <strong style="color:var(--amber);">${formatMoney(annualTax)}</strong></div>
-                <div class="kpi-sub" style="margin:0;">Deductions used: ${escapeHtml(dedLabel)}</div>
+                <div><strong>Est. Net Profit:</strong> <span class="${annualNet >= 0 ? "positive" : "negative"}">${formatMoney(annualNet)}</span></div>
+                ${tipBadge}
+                <div><strong>SE Tax (14.13%):</strong> ${formatMoney(annualSeTax)}</div>
+                <div><strong>Income Tax (${incomeRatePct}%):</strong> ${formatMoney(annualIncomeTax)}</div>
+                <div><strong>Full-Year Reserve:</strong> <strong style="color:var(--amber);">${formatMoney(annualTotalTax)}</strong></div>
             `;
 
             const quarters = taxMetrics.quarterly_rows || [];
+            let remainingCap = TIP_DEDUCTION_CAP;
             gridEl.innerHTML = quarters.map((q) => {
                 const qNet = method === "std_mileage" ? Number(q.net_std_mileage || 0) : Number(q.net_actual || 0);
-                const qTax = Math.max(0, Math.round(qNet * (ratePct / 100) * 100) / 100);
+                const qPosNet = Math.max(0, qNet);
+                const qTips = Math.max(0, Number(q.tips || 0));
+                const qTipDed = applyTipRule
+                    ? Math.min(qTips, remainingCap, qPosNet)
+                    : 0;
+                remainingCap = Math.max(0, remainingCap - qTipDed);
+
+                const qSe = Math.round(qPosNet * SE_EFFECTIVE_RATE * 100) / 100;
+                const qIncTax = Math.round(Math.max(0, qPosNet - qTipDed) * (incomeRatePct / 100) * 100) / 100;
+                const qTotal = Math.round((qSe + qIncTax) * 100) / 100;
+                const tipNote = qTips > 0 ? ` · Tips: ${formatMoney(qTips)}` : "";
                 return `
                     <div class="tax-quarter-card">
                         <div class="q-title">${escapeHtml(q.quarter)} (${escapeHtml(q.span)}) &middot; Due ${escapeHtml(q.due)}</div>
-                        <div class="q-amount">${formatMoney(qTax)}</div>
-                        <div class="q-sub">Income: ${formatMoney(Number(q.income || 0))} &middot; Net: ${formatMoney(qNet)}</div>
+                        <div class="q-amount">${formatMoney(qTotal)}</div>
+                        <div class="q-sub">Net: ${formatMoney(qNet)}${tipNote}</div>
+                        <div class="q-sub">SE: ${formatMoney(qSe)} &middot; Inc: ${formatMoney(qIncTax)}</div>
                     </div>
                 `;
             }).join("");
@@ -2683,6 +2773,7 @@
                 if (cmEl) cmEl.textContent = `(${formatMilesJS(commute)})`;
                 if (bmEl) bmEl.textContent = formatMilesJS(business);
                 if (dedEl) dedEl.textContent = formatMoney(ded);
+                tr.dataset.commute = String(pct);
                 tr.dataset.business = String(business);
                 tr.dataset.deduction = String(ded);
                 filterMileage();
@@ -2761,7 +2852,7 @@
 
         function filterImportedIncome() {
             const search = (document.getElementById("imp-filter-search")?.value || "").trim().toLowerCase();
-            const category = document.getElementById("imp-filter-category")?.value || "";
+            const category = (document.getElementById("imp-filter-category")?.value || "").toLowerCase();
             const fromDate = document.getElementById("imp-filter-from")?.value || "";
             const toDate = document.getElementById("imp-filter-to")?.value || "";
 
@@ -2771,7 +2862,7 @@
 
             rows.forEach((row) => {
                 const rowDate = row.dataset.date || "";
-                const rowCat = row.dataset.category || "";
+                const rowCat = (row.dataset.category || "").toLowerCase();
                 const rowSearch = row.dataset.search || "";
                 const rowAmt = parseFloat(row.dataset.amount || "0");
 
@@ -2803,6 +2894,62 @@
                 if (el) el.value = "";
             });
             filterImportedIncome();
+        }
+
+        function sortTable(tableId, sortKey, sortType, btn) {
+            const table = document.getElementById(tableId);
+            const tbody = table?.querySelector("tbody");
+            if (!table || !tbody) return;
+
+            const currentKey = table.dataset.sortKey || "";
+            const currentDir = table.dataset.sortDir || "";
+            let nextDir;
+            if (currentKey === sortKey) {
+                nextDir = currentDir === "asc" ? "desc" : "asc";
+            } else {
+                // Default newest/largest first for dates & numbers, A->Z for text
+                nextDir = (sortType === "num" || sortKey === "date") ? "desc" : "asc";
+            }
+
+            table.dataset.sortKey = sortKey;
+            table.dataset.sortDir = nextDir;
+
+            const rows = Array.from(tbody.querySelectorAll("tr"));
+            const mult = nextDir === "asc" ? 1 : -1;
+
+            rows.sort((a, b) => {
+                const rawA = a.dataset[sortKey] ?? "";
+                const rawB = b.dataset[sortKey] ?? "";
+                if (sortType === "num") {
+                    const numA = parseFloat(rawA);
+                    const numB = parseFloat(rawB);
+                    const safeA = Number.isNaN(numA) ? -Infinity : numA;
+                    const safeB = Number.isNaN(numB) ? -Infinity : numB;
+                    if (safeA !== safeB) return (safeA - safeB) * mult;
+                } else {
+                    const strA = String(rawA).toLowerCase();
+                    const strB = String(rawB).toLowerCase();
+                    const cmp = strA.localeCompare(strB);
+                    if (cmp !== 0) return cmp * mult;
+                }
+                // Tie-breaker: keep newest date first
+                return String(b.dataset.date || "").localeCompare(String(a.dataset.date || ""));
+            });
+
+            rows.forEach((r) => tbody.appendChild(r));
+
+            table.querySelectorAll(".sort-btn").forEach((b) => {
+                const isThis = b === btn;
+                b.classList.toggle("active", isThis);
+                const icon = b.querySelector(".sort-icon");
+                if (icon) {
+                    icon.innerHTML = isThis ? (nextDir === "asc" ? "&#9650;" : "&#9660;") : "&#8693;";
+                }
+                const th = b.closest("th");
+                if (th) {
+                    th.setAttribute("aria-sort", isThis ? (nextDir === "asc" ? "ascending" : "descending") : "none");
+                }
+            });
         }
 
         function markHoursDirty(input) {
@@ -3641,9 +3788,12 @@
             let saved = "midnight";
             try {
                 saved = localStorage.getItem("bmob_theme") || "midnight";
-                const savedRate = localStorage.getItem("bmob_tax_rate");
+                const savedRate = localStorage.getItem("bmob_income_tax_rate");
                 const rateEl = document.getElementById("tax-rate-input");
-                if (savedRate && rateEl) rateEl.value = savedRate;
+                if (savedRate !== null && rateEl) rateEl.value = savedRate;
+                const savedTipRule = localStorage.getItem("bmob_no_tax_on_tips");
+                const tipEl = document.getElementById("tax-no-tips-check");
+                if (savedTipRule !== null && tipEl) tipEl.checked = savedTipRule === "1";
             } catch (_) {}
             const sel = document.getElementById("theme-select");
             if (sel) sel.value = saved;

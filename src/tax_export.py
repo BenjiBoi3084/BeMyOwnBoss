@@ -120,6 +120,7 @@ def compute_tax_metrics(
                 "month": ym,
                 "label": format_month_label(ym),
                 "income": 0.0,
+                "tips": 0.0,
                 "expenses_spent": 0.0,
                 "expenses_deductible": 0.0,
                 "vehicle_deductible": 0.0,
@@ -130,14 +131,21 @@ def compute_tax_metrics(
             }
         return monthly[ym]
 
-    # Income by month
+    # Income by month (also track qualified voluntary customer tips separately for 2025-2028 IRC §224)
+    qualified_tips_total = 0.0
     for df in (imported_df, income_df):
         if not df.empty:
             for _, row in df.iterrows():
                 amt = round(float(row["amount"]), 2)
+                is_tip = str(row.get("category", "")).strip().lower() == "tips"
+                if is_tip and amt > 0:
+                    qualified_tips_total += amt
                 ym = extract_month(str(row["date"]))
                 if ym:
-                    _ensure_month(ym)["income"] += amt
+                    m = _ensure_month(ym)
+                    m["income"] += amt
+                    if is_tip and amt > 0:
+                        m["tips"] += amt
 
     # Expenses (gross spent & business-use deductible)
     if not expenses_df.empty:
@@ -219,9 +227,13 @@ def compute_tax_metrics(
     total_business_miles = round(total_business_miles, 2)
     est_mileage_deduction = round(est_mileage_deduction, 2)
     total_hours = round(total_hours, 2)
+    qualified_tips_total = round(qualified_tips_total, 2)
 
     net_actual = round(gross_income - total_deductible_expenses, 2)
     net_std_mileage = round(gross_income - non_vehicle_deductible_expenses - est_mileage_deduction, 2)
+    tip_deduction_cap = 25000.0
+    max_tip_deduction_std_mileage = round(min(qualified_tips_total, tip_deduction_cap, max(0.0, net_std_mileage)), 2)
+    max_tip_deduction_actual = round(min(qualified_tips_total, tip_deduction_cap, max(0.0, net_actual)), 2)
     recommended_vehicle_method = (
         "Standard Mileage" if est_mileage_deduction >= vehicle_deductible_expenses else "Actual Vehicle Expenses"
     )
@@ -231,6 +243,7 @@ def compute_tax_metrics(
     for ym in sorted(monthly.keys()):
         m = monthly[ym]
         inc = round(m["income"], 2)
+        tips_mo = round(m["tips"], 2)
         exp_sp = round(m["expenses_spent"], 2)
         exp_ded = round(m["expenses_deductible"], 2)
         non_veh = round(m["non_vehicle_deductible"], 2)
@@ -240,6 +253,7 @@ def compute_tax_metrics(
                 "month": ym,
                 "label": m["label"],
                 "income": inc,
+                "tips": tips_mo,
                 "expenses_spent": exp_sp,
                 "expenses_deductible": exp_ded,
                 "non_vehicle_deductible": non_veh,
@@ -261,6 +275,7 @@ def compute_tax_metrics(
     quarterly_rows = []
     for q_code, span, due, months_set in quarter_defs:
         q_inc = 0.0
+        q_tips = 0.0
         q_ded_all = 0.0
         q_non_veh = 0.0
         q_mi_ded = 0.0
@@ -271,6 +286,7 @@ def compute_tax_metrics(
                 continue
             if mo_num in months_set:
                 q_inc += mr["income"]
+                q_tips += mr["tips"]
                 q_ded_all += mr["expenses_deductible"]
                 q_non_veh += mr["non_vehicle_deductible"]
                 q_mi_ded += mr["mileage_deduction"]
@@ -280,6 +296,7 @@ def compute_tax_metrics(
                 "span": span,
                 "due": due,
                 "income": round(q_inc, 2),
+                "tips": round(q_tips, 2),
                 "net_actual": round(q_inc - q_ded_all, 2),
                 "net_std_mileage": round(q_inc - q_non_veh - q_mi_ded, 2),
             }
@@ -291,6 +308,9 @@ def compute_tax_metrics(
         "spark_total": spark_total,
         "manual_total": manual_total,
         "gross_income": gross_income,
+        "qualified_tips_total": qualified_tips_total,
+        "max_tip_deduction_std_mileage": max_tip_deduction_std_mileage,
+        "max_tip_deduction_actual": max_tip_deduction_actual,
         "total_expenses_spent": total_expenses_spent,
         "total_deductible_expenses": total_deductible_expenses,
         "vehicle_deductible_expenses": vehicle_deductible_expenses,
@@ -354,6 +374,9 @@ def build_tax_excel_bytes(
         {"Section": "GROSS INCOME", "Item": "Spark Imported Earnings", "Amount / Value": metrics["spark_total"], "Notes": f"{len(imported_df)} imported transaction(s)"},
         {"Section": "GROSS INCOME", "Item": "Manual Income Entries", "Amount / Value": metrics["manual_total"], "Notes": f"{len(income_df)} manual entry(s)"},
         {"Section": "GROSS INCOME", "Item": "TOTAL GROSS INCOME (Schedule C Line 1)", "Amount / Value": metrics["gross_income"], "Notes": "Cross-check against 1099-NEC / 1099-K"},
+        {"Section": "QUALIFIED TIPS (2025–2028)", "Item": "Qualified Customer Tips (Spark + Manual)", "Amount / Value": metrics["qualified_tips_total"], "Notes": "Voluntary customer tips only (excludes base delivery pay & incentives)"},
+        {"Section": "QUALIFIED TIPS (2025–2028)", "Item": "Est. Federal Tip Deduction (Std Mileage, $25K & Net cap)", "Amount / Value": metrics["max_tip_deduction_std_mileage"], "Notes": "Federal income tax deduction only (2025–2028); 15.3% SE tax still applies — confirm with CPA"},
+        {"Section": "QUALIFIED TIPS (2025–2028)", "Item": "Est. Federal Tip Deduction (Actual Exp., $25K & Net cap)", "Amount / Value": metrics["max_tip_deduction_actual"], "Notes": "Federal income tax deduction only (2025–2028); 15.3% SE tax still applies — confirm with CPA"},
         {"Section": "", "Item": "", "Amount / Value": "", "Notes": ""},
         {"Section": "VEHICLE DEDUCTION COMPARISON", "Item": "Option A: IRS Standard Mileage Deduction", "Amount / Value": metrics["est_mileage_deduction"], "Notes": f"{metrics['total_business_miles']:,.2f} business mi (date-aware IRS rates)"},
         {"Section": "VEHICLE DEDUCTION COMPARISON", "Item": "Option B: Actual Vehicle Expenses (Deductible)", "Amount / Value": metrics["vehicle_deductible_expenses"], "Notes": "Fuel, Maintenance, Insurance (after Business %)"},
@@ -693,6 +716,7 @@ def build_accountant_packet_zip(year_filter: str = "all") -> tuple[io.BytesIO, s
         f"  3. statements/ ({len(stmt_files_to_pack)} bank/card statement file(s))\n\n"
         f"Quick Totals ({year_tag}):\n"
         f"  - Gross Income:                 ${metrics['gross_income']:,.2f}\n"
+        f"  - Qualified Customer Tips:      ${metrics['qualified_tips_total']:,.2f} (for 2025–2028 federal tip deduction review; SE tax still applies)\n"
         f"  - Business Miles:               {metrics['total_business_miles']:,.2f} mi (of {metrics['total_miles']:,} total mi)\n"
         f"  - Est. IRS Mileage Deduction:   ${metrics['est_mileage_deduction']:,.2f}\n"
         f"  - Actual Vehicle Expenses:      ${metrics['vehicle_deductible_expenses']:,.2f}\n"
