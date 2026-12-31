@@ -15,7 +15,7 @@ Follow these three steps once to get started. You do **not** need a GitHub accou
 2. Click **Download ZIP**.
 3. Open your **Downloads** folder and **unzip (extract)** the file:
    - **Windows:** Right-click `BeMyOwnBoss-main.zip` → click **Extract All...** → click **Extract**.
-   - **Mac:** Double-click `BeMyOwnBoss-main.zip` to unzip it.
+   - **Mac / Linux:** Double-click `BeMyOwnBoss-main.zip` to unzip it (or run `unzip BeMyOwnBoss-main.zip` / `git clone https://github.com/BenjiBoi3084/BeMyOwnBoss.git`).
 4. *(Recommended)* Move the extracted `BeMyOwnBoss-main` folder somewhere easy to find, like your **Documents** folder.
 
 ### Step 2: Install Python (One-Time Setup)
@@ -28,6 +28,8 @@ This dashboard runs on Python (free from python.org).
   4. Click **Install Now** and wait for it to finish.
 - **Mac:**
   - Most Macs already have `python3` available (if prompted to install Command Line Developer Tools the first time, click **Install**), or you can download the macOS installer from https://www.python.org/downloads/.
+- **Linux:**
+  - Most distributions already include `python3` (Python 3.10+ recommended; 3.9+ supported). On Ubuntu/Debian, make sure `venv` is installed (`sudo apt install python3-venv`).
 
 ### Step 3: Start the Dashboard
 - **Windows:**
@@ -42,6 +44,13 @@ This dashboard runs on Python (free from python.org).
   1. Open the **Terminal** app (press `Cmd + Space`, type `Terminal`, and press Enter).
   2. Type `bash ` (with a space after `bash`), drag `launch_dashboard.sh` from your folder into the Terminal window, and press **Enter**.
   3. The first run installs the required packages automatically, then opens `http://127.0.0.1:5050` in your browser!
+
+- **Linux:**
+  1. Open a terminal in your `BeMyOwnBoss` folder and run:
+     ```bash
+     bash launch_dashboard.sh
+     ```
+  2. The first run automatically creates `.venv`, installs the required packages, and opens `http://127.0.0.1:5050` in your default browser via `xdg-open`.
 
 > **Keeping it open & closing it:** Leave the small terminal/command window open while you use the dashboard. When you're done, just close that window — all your numbers are saved automatically in the `data/` folder inside `BeMyOwnBoss-main`.
 
