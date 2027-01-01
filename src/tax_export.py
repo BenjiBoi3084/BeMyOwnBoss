@@ -7,7 +7,7 @@ import zipfile
 from datetime import datetime
 import pandas as pd
 
-from src.config import RECEIPTS_DIR, STATEMENTS_DIR, VEHICLE_EXPENSE_CATEGORIES
+from src.config import RECEIPTS_DIR, STATEMENTS_DIR, TAX_DOCS_DIR, VEHICLE_EXPENSE_CATEGORIES
 from src.data_manager import (
     calc_deductible_amount,
     calc_mileage_deduction,
@@ -18,6 +18,7 @@ from src.data_manager import (
     load_manual_income,
     load_mileage,
     load_statements,
+    load_tax_documents,
 )
 
 
@@ -66,6 +67,15 @@ def filter_statements_by_year(df: pd.DataFrame, year: str) -> pd.DataFrame:
     return df[period_match | (blank_period & uploaded_match)].copy()
 
 
+def filter_tax_docs_by_year(df: pd.DataFrame, year: str) -> pd.DataFrame:
+    if df.empty or not year or year == "all":
+        return df.copy()
+    yr_match = df["tax_year"].astype(str).str.strip() == year
+    blank_yr = df["tax_year"].astype(str).str.strip() == ""
+    uploaded_match = df["uploaded_at"].astype(str).str.startswith(year)
+    return df[yr_match | (blank_yr & uploaded_match)].copy()
+
+
 def collect_available_years(
     expenses_df: pd.DataFrame,
     income_df: pd.DataFrame,
@@ -73,17 +83,21 @@ def collect_available_years(
     mileage_df: pd.DataFrame,
     hours_df: pd.DataFrame,
     statements_df: pd.DataFrame,
+    tax_docs_df: pd.DataFrame | None = None,
 ) -> tuple[list[str], list[str]]:
     """Return (all_selectable_years_desc, data_years_desc)."""
     data_years: set[str] = set()
-    for df, col in (
+    sources = [
         (expenses_df, "date"),
         (income_df, "date"),
         (imported_df, "date"),
         (mileage_df, "week_ending"),
         (hours_df, "date"),
         (statements_df, "statement_period"),
-    ):
+    ]
+    if tax_docs_df is not None:
+        sources.append((tax_docs_df, "tax_year"))
+    for df, col in sources:
         if not df.empty and col in df.columns:
             for val in df[col].dropna().astype(str):
                 yr = extract_year(val)
@@ -352,9 +366,30 @@ def _safe_packet_receipt_name(row: pd.Series, used_names: set[str]) -> str:
     return candidate
 
 
+def _safe_packet_tax_doc_name(row: pd.Series, used_names: set[str]) -> str:
+    """Create a clean, accountant-friendly tax doc filename like 2026_1099-NEC_Walmart_Spark.pdf."""
+    orig = str(row.get("filename", "")).strip()
+    ext = os.path.splitext(orig)[1].lower() or ".pdf"
+    yr = re.sub(r"[^0-9]", "", str(row.get("tax_year", ""))) or "TaxDoc"
+    dtype = re.sub(r"[^A-Za-z0-9-]+", "_", str(row.get("doc_type", ""))).strip("_")[:24] or "Document"
+    issuer = re.sub(r"[^A-Za-z0-9]+", "_", str(row.get("issuer", ""))).strip("_")[:28]
+    if not issuer:
+        orig_stem = os.path.splitext(str(row.get("original_filename", "")))[0]
+        issuer = re.sub(r"[^A-Za-z0-9]+", "_", orig_stem).strip("_")[:28] or "File"
+    base = f"{yr}_{dtype}_{issuer}"
+    candidate = f"{base}{ext}"
+    counter = 2
+    while candidate.lower() in used_names:
+        candidate = f"{base}_{counter}{ext}"
+        counter += 1
+    used_names.add(candidate.lower())
+    return candidate
+
+
 def build_tax_excel_bytes(
     year_filter: str = "all",
     receipt_name_map: dict[int, str] | None = None,
+    tax_doc_name_map: dict[int, str] | None = None,
 ) -> tuple[io.BytesIO, dict]:
     """Build a multi-sheet Schedule C-ready Excel workbook for the selected tax year."""
     expenses_df = filter_df_by_year(load_expenses(), "date", year_filter)
@@ -364,6 +399,7 @@ def build_tax_excel_bytes(
     mileage_df = filter_df_by_year(load_mileage(), "week_ending", year_filter)
     hours_df = filter_df_by_year(load_daily_hours(), "date", year_filter)
     statements_df = filter_statements_by_year(load_statements(), year_filter)
+    tax_docs_df = filter_tax_docs_by_year(load_tax_documents(), year_filter)
 
     metrics = compute_tax_metrics(expenses_df, income_df, imported_df, mileage_df, hours_df)
     year_label = year_filter if (year_filter and year_filter != "all") else "All Years"
@@ -590,7 +626,29 @@ def build_tax_excel_bytes(
             ]
         )
 
-    # Sheet 7: Bank Statements Index
+    # Sheet 7: Tax Documents (1099s, W-2s, etc.)
+    if not tax_docs_df.empty:
+        if tax_doc_name_map is not None:
+            td_file_col = [tax_doc_name_map.get(int(idx), str(r["filename"])) for idx, r in tax_docs_df.iterrows()]
+        else:
+            td_file_col = tax_docs_df["filename"].tolist()
+        tax_docs_export_df = pd.DataFrame(
+            {
+                "Tax Year": tax_docs_df["tax_year"],
+                "Document Type": tax_docs_df["doc_type"],
+                "Issuer / Employer": tax_docs_df["issuer"],
+                "Original Filename": tax_docs_df["original_filename"],
+                "Saved File": td_file_col,
+                "Notes": tax_docs_df["notes"],
+                "Uploaded": tax_docs_df["uploaded_at"].apply(format_us_date_str),
+            }
+        )
+    else:
+        tax_docs_export_df = pd.DataFrame(
+            columns=["Tax Year", "Document Type", "Issuer / Employer", "Original Filename", "Saved File", "Notes", "Uploaded"]
+        )
+
+    # Sheet 8: Bank Statements Index
     if not statements_df.empty:
         stmt_export_df = pd.DataFrame(
             {
@@ -615,6 +673,7 @@ def build_tax_excel_bytes(
         ("All Expenses", all_exp_df),
         ("Expense Summary", exp_summary_df),
         ("Weekly Mileage", mileage_export_df),
+        ("Tax Documents", tax_docs_export_df),
         ("Bank Statements", stmt_export_df),
     ]
 
@@ -666,9 +725,10 @@ def build_tax_excel_bytes(
 
 
 def build_accountant_packet_zip(year_filter: str = "all") -> tuple[io.BytesIO, str]:
-    """Create a complete Accountant Tax Packet (.zip) with Schedule C workbook, neatly named receipts, and statements."""
+    """Create a complete Accountant Tax Packet (.zip) with Schedule C workbook, neatly named receipts, tax documents, and statements."""
     expenses_df = filter_df_by_year(load_expenses(), "date", year_filter)
     statements_df = filter_statements_by_year(load_statements(), year_filter)
+    tax_docs_df = filter_tax_docs_by_year(load_tax_documents(), year_filter)
 
     year_tag = year_filter if (year_filter and year_filter != "all") else "AllYears"
     used_names: set[str] = set()
@@ -686,7 +746,25 @@ def build_accountant_packet_zip(year_filter: str = "all") -> tuple[io.BytesIO, s
                 receipt_map[int(idx)] = clean_name
                 receipt_files_to_pack.append((src_path, clean_name))
 
-    excel_buf, metrics = build_tax_excel_bytes(year_filter=year_filter, receipt_name_map=receipt_map)
+    used_td_names: set[str] = set()
+    tax_doc_map: dict[int, str] = {}
+    tax_doc_files_to_pack: list[tuple[str, str]] = []
+    if not tax_docs_df.empty:
+        for idx, row in tax_docs_df.iterrows():
+            raw_fn = str(row.get("filename", "")).strip()
+            if not raw_fn:
+                continue
+            src_path = os.path.join(TAX_DOCS_DIR, os.path.basename(raw_fn))
+            if os.path.isfile(src_path):
+                clean_name = _safe_packet_tax_doc_name(row, used_td_names)
+                tax_doc_map[int(idx)] = clean_name
+                tax_doc_files_to_pack.append((src_path, clean_name))
+
+    excel_buf, metrics = build_tax_excel_bytes(
+        year_filter=year_filter,
+        receipt_name_map=receipt_map,
+        tax_doc_name_map=tax_doc_map,
+    )
     excel_name = f"BeMyOwnBoss_Tax_Summary_{year_tag}.xlsx"
 
     stmt_files_to_pack: list[tuple[str, str]] = []
@@ -711,9 +789,11 @@ def build_accountant_packet_zip(year_filter: str = "all") -> tuple[io.BytesIO, s
         f"     - All Expenses (with Business % & Deductible amounts)\n"
         f"     - Expense Summary by Category\n"
         f"     - Weekly Mileage Log\n"
+        f"     - Tax Documents Index (1099s, W-2s, etc.)\n"
         f"     - Bank Statements Index\n"
-        f"  2. receipts/   ({len(receipt_files_to_pack)} receipt file(s), named YYYY-MM-DD_Category_Merchant_Amount)\n"
-        f"  3. statements/ ({len(stmt_files_to_pack)} bank/card statement file(s))\n\n"
+        f"  2. tax_documents/ ({len(tax_doc_files_to_pack)} tax form(s): 1099s, W-2s, etc.)\n"
+        f"  3. receipts/      ({len(receipt_files_to_pack)} receipt file(s), named YYYY-MM-DD_Category_Merchant_Amount)\n"
+        f"  4. statements/    ({len(stmt_files_to_pack)} bank/card statement file(s))\n\n"
         f"Quick Totals ({year_tag}):\n"
         f"  - Gross Income:                 ${metrics['gross_income']:,.2f}\n"
         f"  - Qualified Customer Tips:      ${metrics['qualified_tips_total']:,.2f} (for 2025–2028 federal tip deduction review; SE tax still applies)\n"
@@ -730,6 +810,8 @@ def build_accountant_packet_zip(year_filter: str = "all") -> tuple[io.BytesIO, s
     with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("README_FOR_ACCOUNTANT.txt", readme_text.encode("utf-8"))
         zf.writestr(excel_name, excel_buf.getvalue())
+        for src_path, clean_name in tax_doc_files_to_pack:
+            zf.write(src_path, arcname=os.path.join("tax_documents", clean_name))
         for src_path, clean_name in receipt_files_to_pack:
             zf.write(src_path, arcname=os.path.join("receipts", clean_name))
         for src_path, stmt_name in stmt_files_to_pack:

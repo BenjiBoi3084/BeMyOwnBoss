@@ -3,7 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0f172a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
     <title>Be My Own Boss — Dashboard</title>
+    <link rel="manifest" href="{{ url_for('web_manifest') }}">
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('app_icon') }}">
     <script>
         (function () {
             try {
@@ -839,12 +843,17 @@
             right: 0;
             top: calc(100% + 8px);
             min-width: 245px;
+            max-width: calc(100vw - 24px);
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: 12px;
             box-shadow: 0 18px 36px rgba(0, 0, 0, 0.35);
             padding: 6px;
             z-index: 50;
+        }
+        .menu-dropdown.align-left {
+            left: 0;
+            right: auto;
         }
         .menu-item {
             width: 100%;
@@ -944,6 +953,13 @@
         .statement-form-grid {
             display: grid;
             grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 1.3fr) auto;
+            gap: 10px;
+            align-items: end;
+            margin-bottom: 14px;
+        }
+        .tax-doc-form-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 0.6fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.3fr) auto;
             gap: 10px;
             align-items: end;
             margin-bottom: 14px;
@@ -1130,7 +1146,8 @@
             .split-form-table,
             .bulk-upload-row,
             .bulk-controls-grid,
-            .statement-form-grid {
+            .statement-form-grid,
+            .tax-doc-form-grid {
                 grid-template-columns: 1fr;
             }
         }
@@ -1180,13 +1197,22 @@
                     <button type="button" class="hamburger-btn" id="hamburger-toggle" aria-label="Data menu" aria-expanded="false" onclick="toggleMenu(event)">&#9776;</button>
                     <div class="menu-dropdown hidden" id="hamburger-menu">
                         <a href="{{ url_for('export_accountant_packet', year=selected_year) }}" class="menu-item" onclick="closeMenu()">&#128230; Accountant Tax Packet (.zip)</a>
-                        <a href="{{ url_for('export_expenses', year=selected_year) }}" class="menu-item" onclick="closeMenu()">&#128202; Export for Taxes (.xlsx)</a>
+                        <a href="{{ url_for('export_expenses', year=selected_year) }}" class="menu-item" onclick="closeMenu()">&#128202; Schedule C Workbook (.xlsx)</a>
                         <a href="{{ url_for('backup_data') }}" class="menu-item" onclick="closeMenu()">&#128190; Backup All Data (.zip)</a>
                         <button type="button" class="menu-item" onclick="openRestoreModal()">&#128229; Restore Backup (.zip)</button>
                         <button type="button" class="menu-item" onclick="openScannerModal()">
                             &#128247; Receipt Scanner
                             <span class="menu-pill {{ 'ai' if scanner_engine == 'gemini' else '' }}">{{ 'Gemini AI' if scanner_engine == 'gemini' else 'Local OCR' }}</span>
                         </button>
+                        <button type="button" class="menu-item" onclick="openSecurityModal()">
+                            &#128274; Password Lock
+                            <span class="menu-pill {{ 'ai' if password_lock_enabled else '' }}">{{ 'On' if password_lock_enabled else 'Off' }}</span>
+                        </button>
+                        {% if password_lock_enabled %}
+                            <form action="{{ url_for('logout') }}" method="POST" style="margin: 0;">
+                                <button type="submit" class="menu-item">&#128275; Lock / Sign Out</button>
+                            </form>
+                        {% endif %}
                         <div class="menu-divider"></div>
                         <button type="button" class="menu-item danger" onclick="openClearModal()">&#128465; Clear All Data (New Year)</button>
                     </div>
@@ -1207,6 +1233,9 @@
             </button>
             <button type="button" role="tab" class="nav-tab {{ 'active' if active_tab == 'expenses' else '' }}" data-tab="expenses" aria-selected="{{ 'true' if active_tab == 'expenses' else 'false' }}" onclick="switchTab('expenses')">
                 Expenses <span class="tab-count">{{ expenses_rows | length }}</span>
+            </button>
+            <button type="button" role="tab" class="nav-tab {{ 'active' if active_tab == 'documents' else '' }}" data-tab="documents" aria-selected="{{ 'true' if active_tab == 'documents' else 'false' }}" onclick="switchTab('documents')">
+                Documents <span class="tab-count">{{ (tax_doc_rows | length) + (statement_rows | length) }}</span>
             </button>
         </nav>
 
@@ -1272,6 +1301,76 @@
                         <input type="hidden" name="active_tab" value="expenses">
                         <input type="hidden" name="action" value="clear">
                         <button type="submit" class="btn-delete">Remove Saved Key (Switch to Local OCR)</button>
+                    </form>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Password Lock Settings Modal -->
+        <div class="modal-backdrop hidden" id="security-modal" onclick="if (event.target === this) closeSecurityModal()">
+            <div class="modal-card">
+                <h3>Password Lock (Privacy)</h3>
+                <p>
+                    Protect your dashboard, receipts, bank statements, and tax forms with a password or PIN — ideal when accessing your dashboard from your phone over Tailscale or Wi-Fi.
+                </p>
+                {% if password_lock_enabled %}
+                    <div class="scan-status ok" style="margin-bottom: 14px;">
+                        Password Lock is <strong>ON</strong> (stored as a secure hash locally in <code>data/settings.json</code>).
+                    </div>
+                    <form action="{{ url_for('handle_security_settings') }}" method="POST">
+                        <input type="hidden" name="active_tab" value="{{ active_tab }}">
+                        <input type="hidden" name="action" value="change">
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label for="sec-current-pw">Current Password / PIN</label>
+                            <input id="sec-current-pw" type="password" name="current_password" autocomplete="current-password" required>
+                        </div>
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label for="sec-new-pw">New Password / PIN (min 4 characters)</label>
+                            <input id="sec-new-pw" type="password" name="new_password" minlength="4" autocomplete="new-password" required>
+                        </div>
+                        <div class="form-group" style="margin-bottom: 12px;">
+                            <label for="sec-confirm-pw">Confirm New Password / PIN</label>
+                            <input id="sec-confirm-pw" type="password" name="confirm_password" minlength="4" autocomplete="new-password" required>
+                        </div>
+                        <div class="modal-actions">
+                            <button type="button" class="btn-clear" onclick="closeSecurityModal()">Cancel</button>
+                            <button type="submit" class="btn btn-secondary">Update Password</button>
+                        </div>
+                    </form>
+
+                    <form action="{{ url_for('handle_security_settings') }}" method="POST" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
+                        <input type="hidden" name="active_tab" value="{{ active_tab }}">
+                        <input type="hidden" name="action" value="disable">
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label for="sec-disable-pw">Enter Current Password to Disable Lock</label>
+                            <input id="sec-disable-pw" type="password" name="current_password" autocomplete="current-password" required>
+                        </div>
+                        <div style="text-align: right;">
+                            <button type="submit" class="btn-delete">Turn Off Password Lock</button>
+                        </div>
+                    </form>
+                {% else %}
+                    <div class="scan-status" style="margin-bottom: 14px;">
+                        Password Lock is currently <strong>OFF</strong>. Set a password or PIN below to require login before anyone can view or download your data.
+                    </div>
+                    <form action="{{ url_for('handle_security_settings') }}" method="POST">
+                        <input type="hidden" name="active_tab" value="{{ active_tab }}">
+                        <input type="hidden" name="action" value="set">
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label for="sec-set-pw">New Password / PIN (min 4 characters)</label>
+                            <input id="sec-set-pw" type="password" name="new_password" minlength="4" autocomplete="new-password" placeholder="e.g., a strong password or PIN" required>
+                        </div>
+                        <div class="form-group" style="margin-bottom: 12px;">
+                            <label for="sec-set-confirm">Confirm Password / PIN</label>
+                            <input id="sec-set-confirm" type="password" name="confirm_password" minlength="4" autocomplete="new-password" placeholder="Re-enter password or PIN" required>
+                        </div>
+                        <p style="font-size: 0.78rem; margin-top: 4px;">
+                            Stored only as a one-way salted hash in <code>data/settings.json</code> (never plain text, ignored by Git, and excluded from backup zips).
+                        </p>
+                        <div class="modal-actions">
+                            <button type="button" class="btn-clear" onclick="closeSecurityModal()">Cancel</button>
+                            <button type="submit" class="btn btn-secondary">Enable Password Lock</button>
+                        </div>
                     </form>
                 {% endif %}
             </div>
@@ -1349,7 +1448,7 @@
                 <form action="{{ url_for('handle_clear_all_data') }}" method="POST">
                     <label class="checkbox-row">
                         <input type="checkbox" name="clear_receipts">
-                        Also delete uploaded receipt and bank statement files
+                        Also delete uploaded receipts, bank statements, and tax documents
                     </label>
                     <div class="modal-actions">
                         <button type="button" class="btn-clear" onclick="closeClearModal()">Cancel</button>
@@ -1424,7 +1523,7 @@
                     <button type="button" class="btn btn-pill-income" onclick="switchTab('income')">+ Log / Import Income</button>
                     <button type="button" class="btn btn-pill-mileage" onclick="switchTab('mileage')">+ Log Weekly Mileage</button>
                     <button type="button" class="btn btn-pill-expense" onclick="switchTab('expenses')">+ Log Expense</button>
-                    <a href="{{ url_for('export_expenses', year=selected_year) }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
+                    <a href="{{ url_for('export_expenses', year=selected_year) }}" class="btn btn-export">Schedule C Workbook (.xlsx)</a>
                     <a href="{{ url_for('export_accountant_packet', year=selected_year) }}" class="btn btn-secondary">&#128230; Accountant Packet (.zip)</a>
                 </div>
             </section>
@@ -1809,10 +1908,7 @@
                 </div>
 
                 <div class="card">
-                    <div class="card-header">
-                        <h2>Weekly Mileage Log</h2>
-                        <a href="{{ url_for('export_expenses', year=selected_year) }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
-                    </div>
+                    <h2>Weekly Mileage Log</h2>
                     {% if mileage_rows %}
                         <div class="filter-bar filter-bar-4">
                             <div class="form-group">
@@ -2003,10 +2099,7 @@
                 </div>
 
                 <div class="card">
-                    <div class="card-header">
-                        <h2>Logged Expenses</h2>
-                        <a href="{{ url_for('export_expenses', year=selected_year) }}" class="btn btn-export">Export for Taxes (.xlsx)</a>
-                    </div>
+                    <h2>Logged Expenses</h2>
                     {% if expenses_rows %}
                         <div class="filter-bar filter-bar-expenses">
                             <div class="form-group">
@@ -2243,19 +2336,126 @@
                     <ul id="bulk-autolinked-list" class="auto-linked-list"></ul>
                 </details>
             </section>
+        </div>
+
+        <!-- ==================== TAB 5: DOCUMENTS ==================== -->
+        <div id="tab-documents" class="tab-panel {{ 'active' if active_tab == 'documents' else '' }}">
+            <section class="kpi-grid">
+                <div class="card">
+                    <div class="kpi-label">Tax Forms (1099 / W-2)</div>
+                    <div class="kpi-value accent">{{ tax_doc_rows | length }}</div>
+                    <div class="kpi-sub">1099-NEC, 1099-K, W-2 &amp; other tax forms ({{ 'All Years' if selected_year == 'all' else selected_year }})</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Bank &amp; Card Statements</div>
+                    <div class="kpi-value positive">{{ statement_rows | length }}</div>
+                    <div class="kpi-sub">Monthly statements saved as tax backup</div>
+                </div>
+                <div class="card" style="display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
+                    <div>
+                        <div class="kpi-label">Accountant Handoff</div>
+                        <div class="kpi-sub" style="margin-top:4px;">Bundles your Schedule C Excel workbook, all receipts, tax forms, and bank statements into one zip.</div>
+                    </div>
+                    <a href="{{ url_for('export_accountant_packet', year=selected_year) }}" class="btn btn-secondary" style="text-align:center;">&#128230; Download Accountant Packet (.zip)</a>
+                </div>
+            </section>
+
+            <!-- Tax Forms & Documents (1099, W-2, etc.) -->
+            <section class="card full-card" id="tax-documents">
+                <div class="card-header">
+                    <div>
+                        <h2>Tax Forms &amp; Documents (1099, W-2, etc.)</h2>
+                        <span class="kpi-sub">Keep your 1099-NEC, 1099-K, W-2 (for part-time drivers with a day job), and other tax forms in one place. Click any file to open — automatically included in <strong>Accountant Packet (.zip)</strong> and <strong>Backup All Data (.zip)</strong>.</span>
+                    </div>
+                    <span class="badge">{{ tax_doc_rows | length }} file{{ '' if (tax_doc_rows | length) == 1 else 's' }}</span>
+                </div>
+
+                <form action="{{ url_for('handle_upload_tax_document') }}" method="POST" enctype="multipart/form-data">
+                    <input type="hidden" name="active_tab" value="documents">
+                    <div class="tax-doc-form-grid">
+                        <div class="form-group">
+                            <label for="td-year">Tax Year</label>
+                            <input id="td-year" type="number" name="tax_year" min="2020" max="2035" step="1" value="{{ default_doc_year }}" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="td-type">Document Type</label>
+                            <select id="td-type" name="doc_type">
+                                {% for dtype in tax_doc_types %}
+                                    <option value="{{ dtype }}">{{ dtype }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="td-issuer">Issuer / Employer (optional)</label>
+                            <input id="td-issuer" type="text" name="issuer" placeholder="e.g., Walmart Spark, Day Job">
+                        </div>
+                        <div class="form-group">
+                            <label for="td-notes">Notes (optional)</label>
+                            <input id="td-notes" type="text" name="notes" placeholder="e.g., Primary gig 1099">
+                        </div>
+                        <div class="form-group">
+                            <label for="td-files">File(s) (PDF, Image, CSV)</label>
+                            <input id="td-files" type="file" name="tax_doc_files" accept=".pdf,image/*,.heic,.heif,.csv" multiple required>
+                        </div>
+                        <button type="submit" class="btn btn-secondary">Upload Document(s)</button>
+                    </div>
+                </form>
+
+                {% if tax_doc_rows %}
+                    <div class="table-scroll">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Year</th>
+                                    <th>Type</th>
+                                    <th>Issuer / Employer</th>
+                                    <th>Document File</th>
+                                    <th>Notes</th>
+                                    <th>Uploaded</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for row in tax_doc_rows %}
+                                    <tr>
+                                        <td><strong>{{ row.tax_year or "—" }}</strong></td>
+                                        <td><span class="badge badge-purple">{{ row.doc_type }}</span></td>
+                                        <td>{{ row.issuer or "—" }}</td>
+                                        <td>
+                                            <a class="receipt-link" href="{{ url_for('serve_tax_document', filename=row.filename) }}" target="_blank" rel="noopener">
+                                                {{ row.original_filename }}
+                                            </a>
+                                        </td>
+                                        <td>{{ row.notes or "—" }}</td>
+                                        <td class="mono">{{ row.uploaded_at | us_date }}</td>
+                                        <td>
+                                            <form action="{{ url_for('handle_delete_tax_document', row_id=row.id) }}" method="POST">
+                                                <input type="hidden" name="active_tab" value="documents">
+                                                <button type="submit" class="btn-delete">Delete</button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <div class="empty">No tax documents uploaded yet. Upload your 1099-NEC, 1099-K, W-2, or other tax forms above so everything is ready for your accountant.</div>
+                {% endif %}
+            </section>
 
             <!-- Bank & Card Statements Archive -->
             <section class="card full-card" id="bank-statements">
                 <div class="card-header">
                     <div>
                         <h2>Bank &amp; Card Statements</h2>
-                        <span class="kpi-sub">Store monthly bank or credit card statements as tax backup (no parsing). Click any file to open — automatically included in <strong>Backup All Data (.zip)</strong>.</span>
+                        <span class="kpi-sub">Store monthly bank or credit card statements as tax backup (no parsing). Click any file to open — automatically included in <strong>Accountant Packet (.zip)</strong> and <strong>Backup All Data (.zip)</strong>.</span>
                     </div>
                     <span class="badge">{{ statement_rows | length }} file{{ '' if (statement_rows | length) == 1 else 's' }}</span>
                 </div>
 
                 <form action="{{ url_for('handle_upload_statement') }}" method="POST" enctype="multipart/form-data">
-                    <input type="hidden" name="active_tab" value="expenses">
+                    <input type="hidden" name="active_tab" value="documents">
                     <div class="statement-form-grid">
                         <div class="form-group">
                             <label for="stmt-period">Statement Month (optional)</label>
@@ -2304,7 +2504,7 @@
                                         <td class="mono">{{ row.uploaded_at | us_date }}</td>
                                         <td>
                                             <form action="{{ url_for('handle_delete_statement', row_id=row.id) }}" method="POST">
-                                                <input type="hidden" name="active_tab" value="expenses">
+                                                <input type="hidden" name="active_tab" value="documents">
                                                 <button type="submit" class="btn-delete">Delete</button>
                                             </form>
                                         </td>
@@ -2321,7 +2521,7 @@
     </div>
 
     <script>
-        const VALID_TABS = ["overview", "income", "mileage", "expenses"];
+        const VALID_TABS = ["overview", "income", "mileage", "expenses", "documents"];
         const SELECTED_YEAR = {{ selected_year | tojson }};
         const catData = {{ cat_chart_json | safe }};
         const overviewData = {{ overview_chart_json | safe }};
@@ -3008,12 +3208,34 @@
             document.getElementById("bulk-hours-form").submit();
         }
 
+        function positionMenuDropdown(menu) {
+            if (!menu) return;
+            menu.classList.remove("align-left");
+            menu.style.transform = "";
+            const pad = 12;
+            let rect = menu.getBoundingClientRect();
+            if (rect.left < pad) {
+                menu.classList.add("align-left");
+                rect = menu.getBoundingClientRect();
+            }
+            if (rect.right > window.innerWidth - pad) {
+                const shift = (window.innerWidth - pad) - rect.right;
+                menu.style.transform = `translateX(${Math.round(shift)}px)`;
+            } else if (rect.left < pad) {
+                const shift = pad - rect.left;
+                menu.style.transform = `translateX(${Math.round(shift)}px)`;
+            }
+        }
+
         function toggleMenu(event) {
             event.stopPropagation();
             const menu = document.getElementById("hamburger-menu");
             const btn = document.getElementById("hamburger-toggle");
             const isHidden = menu.classList.toggle("hidden");
             btn.setAttribute("aria-expanded", String(!isHidden));
+            if (!isHidden) {
+                positionMenuDropdown(menu);
+            }
         }
 
         function closeMenu() {
@@ -3039,6 +3261,15 @@
 
         function closeScannerModal() {
             document.getElementById("scanner-modal").classList.add("hidden");
+        }
+
+        function openSecurityModal() {
+            closeMenu();
+            document.getElementById("security-modal").classList.remove("hidden");
+        }
+
+        function closeSecurityModal() {
+            document.getElementById("security-modal").classList.add("hidden");
         }
 
         function escapeHtml(str) {

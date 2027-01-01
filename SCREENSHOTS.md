@@ -5,7 +5,7 @@ A visual walkthrough of the **Be My Own Boss** local dashboard *(all figures sho
 ---
 
 ## 1. Overview Dashboard & Quick Actions
-Track **Total Earnings**, **Total Expenses** (with deductible totals), **Net Profit**, **Profit Margin**, **Gross & Net Hourly Rate**, and **Business Miles** at a glance — with a **Tax Year** selector, one-click **Export for Taxes (`.xlsx`)**, and a full **Accountant Packet (`.zip`)** builder.
+Track **Total Earnings**, **Total Expenses** (with deductible totals), **Net Profit**, **Profit Margin**, **Gross & Net Hourly Rate**, and **Business Miles** at a glance — with a **Tax Year** selector, one-click **Schedule C Workbook (`.xlsx`)**, and a full **Accountant Packet (`.zip`)** builder.
 
 ![Overview Dashboard](docs/screenshots/01-overview-dashboard.png)
 

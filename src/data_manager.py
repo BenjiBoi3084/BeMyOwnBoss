@@ -6,10 +6,12 @@ import io
 import json
 import os
 import re
+import secrets
 import shutil
 import zipfile
 from datetime import datetime
 import pandas as pd
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from src.config import (
     BACKUPS_DIR,
@@ -27,6 +29,8 @@ from src.config import (
     SETTINGS_FILE,
     STATEMENTS_CSV,
     STATEMENTS_DIR,
+    TAX_DOCS_CSV,
+    TAX_DOCS_DIR,
     UPLOADED_EARNINGS_FILE,
 )
 
@@ -35,6 +39,7 @@ INCOME_COLUMNS = ["date", "category", "description", "amount"]
 IMPORTED_COLUMNS = ["row_key", "date", "category", "description", "trip_id", "amount", "source_file"]
 DAILY_HOURS_COLUMNS = ["date", "hours", "source"]
 STATEMENT_COLUMNS = ["statement_period", "account_name", "notes", "original_filename", "filename", "uploaded_at"]
+TAX_DOC_COLUMNS = ["tax_year", "doc_type", "issuer", "notes", "original_filename", "filename", "uploaded_at"]
 MILEAGE_COLUMNS = [
     "week_ending",
     "odometer_start",
@@ -51,6 +56,7 @@ def _ensure_dirs() -> None:
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(RECEIPTS_DIR, exist_ok=True)
     os.makedirs(STATEMENTS_DIR, exist_ok=True)
+    os.makedirs(TAX_DOCS_DIR, exist_ok=True)
 
 
 def _safe_filename(filename: str) -> str:
@@ -594,6 +600,54 @@ def set_gemini_api_key(api_key: str) -> None:
     save_settings({"gemini_api_key": api_key.strip()})
 
 
+def get_or_create_secret_key() -> str:
+    """Return a persistent per-install Flask session secret key stored in data/settings.json."""
+    settings = load_settings()
+    key = str(settings.get("session_secret_key", "")).strip()
+    if len(key) >= 32:
+        return key
+    key = secrets.token_hex(32)
+    try:
+        save_settings({"session_secret_key": key})
+    except OSError:
+        pass
+    return key
+
+
+def is_password_lock_enabled() -> bool:
+    """Return True when a dashboard password/PIN hash is configured."""
+    return bool(str(load_settings().get("password_hash", "")).strip())
+
+
+def get_auth_nonce() -> str:
+    """Return the current session nonce so changing/disabling password logs out old sessions."""
+    return str(load_settings().get("auth_nonce", "")).strip()
+
+
+def set_dashboard_password(password: str) -> str:
+    """Hash and store a new dashboard password/PIN, rotating the session nonce."""
+    pw = str(password or "")
+    if len(pw) < 4:
+        raise ValueError("Password or PIN must be at least 4 characters long.")
+    pw_hash = generate_password_hash(pw)
+    nonce = secrets.token_hex(16)
+    save_settings({"password_hash": pw_hash, "auth_nonce": nonce})
+    return nonce
+
+
+def verify_dashboard_password(password: str) -> bool:
+    """Verify a candidate password/PIN against the stored hash."""
+    pw_hash = str(load_settings().get("password_hash", "")).strip()
+    if not pw_hash:
+        return True
+    return check_password_hash(pw_hash, str(password or ""))
+
+
+def disable_dashboard_password() -> None:
+    """Remove the stored password hash and rotate the session nonce."""
+    save_settings({"password_hash": "", "auth_nonce": secrets.token_hex(16)})
+
+
 def get_scanner_preferences() -> dict:
     """Return active receipt scanner preferences (engine, model & OCR fallback)."""
     settings = load_settings()
@@ -758,6 +812,83 @@ def delete_statement(row_index: int) -> bool:
             still_used = (df["filename"].astype(str).str.strip() == target_file).any()
             if not still_used:
                 full_path = os.path.join(STATEMENTS_DIR, os.path.basename(target_file))
+                if os.path.isfile(full_path):
+                    try:
+                        os.remove(full_path)
+                    except OSError:
+                        pass
+        return True
+    return False
+
+
+def load_tax_documents() -> pd.DataFrame:
+    _ensure_dirs()
+    if os.path.exists(TAX_DOCS_CSV):
+        df = pd.read_csv(TAX_DOCS_CSV)
+        for col in TAX_DOC_COLUMNS:
+            if col not in df.columns:
+                df[col] = ""
+        for col in TAX_DOC_COLUMNS:
+            df[col] = df[col].astype(object).fillna("").astype(str).str.strip()
+        return df[TAX_DOC_COLUMNS]
+    return pd.DataFrame(columns=TAX_DOC_COLUMNS)
+
+
+def save_tax_document_file(file_storage) -> tuple[str, str]:
+    """Save an uploaded 1099/W-2/tax form to TAX_DOCS_DIR.
+
+    Returns (saved_filename, original_filename).
+    """
+    if not file_storage or not file_storage.filename:
+        return "", ""
+    _ensure_dirs()
+    orig_name = os.path.basename(file_storage.filename)
+    filename = _safe_filename(orig_name)
+    dest_path = os.path.join(TAX_DOCS_DIR, filename)
+    file_storage.save(dest_path)
+    converted = _convert_heic_to_jpeg(dest_path, TAX_DOCS_DIR, filename)
+    if converted:
+        try:
+            os.remove(dest_path)
+        except OSError:
+            pass
+        return converted, orig_name
+    return filename, orig_name
+
+
+def add_tax_document(
+    filename: str,
+    original_filename: str,
+    tax_year: str = "",
+    doc_type: str = "1099-NEC",
+    issuer: str = "",
+    notes: str = "",
+) -> None:
+    _ensure_dirs()
+    df = load_tax_documents()
+    new_row = {
+        "tax_year": str(tax_year or "").strip(),
+        "doc_type": doc_type.strip() or "Other Tax Document",
+        "issuer": issuer.strip(),
+        "notes": notes.strip(),
+        "original_filename": original_filename.strip(),
+        "filename": filename.strip(),
+        "uploaded_at": datetime.now().strftime("%Y-%m-%d"),
+    }
+    df = pd.concat([df, pd.DataFrame([new_row])], ignore_index=True)
+    df.to_csv(TAX_DOCS_CSV, index=False)
+
+
+def delete_tax_document(row_index: int) -> bool:
+    df = load_tax_documents()
+    if 0 <= row_index < len(df):
+        target_file = str(df.at[row_index, "filename"]).strip()
+        df = df.drop(index=row_index).reset_index(drop=True)
+        df.to_csv(TAX_DOCS_CSV, index=False)
+        if target_file:
+            still_used = (df["filename"].astype(str).str.strip() == target_file).any()
+            if not still_used:
+                full_path = os.path.join(TAX_DOCS_DIR, os.path.basename(target_file))
                 if os.path.isfile(full_path):
                     try:
                         os.remove(full_path)
@@ -1045,7 +1176,7 @@ def find_latest_earnings_file() -> str | None:
 
 
 def create_backup_zip(save_copy: bool = True, prefix: str = "BeMyOwnBoss_Backup") -> tuple[io.BytesIO, str]:
-    """Create a zip archive containing all CSV logs, Spark Excel export, receipts, and bank statements."""
+    """Create a zip archive containing all CSV logs, Spark Excel export, receipts, bank statements, and tax documents."""
     os.makedirs(BACKUPS_DIR, exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     filename = f"{prefix}_{stamp}.zip"
@@ -1059,22 +1190,22 @@ def create_backup_zip(save_copy: bool = True, prefix: str = "BeMyOwnBoss_Backup"
             DAILY_HOURS_CSV,
             MILEAGE_CSV,
             STATEMENTS_CSV,
+            TAX_DOCS_CSV,
             UPLOADED_EARNINGS_FILE,
         ):
             if os.path.exists(path):
                 zf.write(path, arcname=os.path.join("data", os.path.basename(path)))
 
-        if os.path.isdir(RECEIPTS_DIR):
-            for entry in os.listdir(RECEIPTS_DIR):
-                full_path = os.path.join(RECEIPTS_DIR, entry)
-                if os.path.isfile(full_path):
-                    zf.write(full_path, arcname=os.path.join("receipts", entry))
-
-        if os.path.isdir(STATEMENTS_DIR):
-            for entry in os.listdir(STATEMENTS_DIR):
-                full_path = os.path.join(STATEMENTS_DIR, entry)
-                if os.path.isfile(full_path):
-                    zf.write(full_path, arcname=os.path.join("statements", entry))
+        for folder, arc_prefix in (
+            (RECEIPTS_DIR, "receipts"),
+            (STATEMENTS_DIR, "statements"),
+            (TAX_DOCS_DIR, "tax_documents"),
+        ):
+            if os.path.isdir(folder):
+                for entry in os.listdir(folder):
+                    full_path = os.path.join(folder, entry)
+                    if os.path.isfile(full_path):
+                        zf.write(full_path, arcname=os.path.join(arc_prefix, entry))
 
     buf.seek(0)
     if save_copy:
@@ -1097,13 +1228,14 @@ def clear_all_data(clear_receipts: bool = False) -> str:
         DAILY_HOURS_CSV,
         MILEAGE_CSV,
         STATEMENTS_CSV,
+        TAX_DOCS_CSV,
         UPLOADED_EARNINGS_FILE,
     ):
         if os.path.exists(path):
             os.remove(path)
 
     if clear_receipts:
-        for folder in (RECEIPTS_DIR, STATEMENTS_DIR):
+        for folder in (RECEIPTS_DIR, STATEMENTS_DIR, TAX_DOCS_DIR):
             if os.path.isdir(folder):
                 for entry in os.listdir(folder):
                     full_path = os.path.join(folder, entry)
@@ -1120,12 +1252,13 @@ ALLOWED_BACKUP_DATA_FILES = {
     os.path.basename(DAILY_HOURS_CSV): DAILY_HOURS_CSV,
     os.path.basename(MILEAGE_CSV): MILEAGE_CSV,
     os.path.basename(STATEMENTS_CSV): STATEMENTS_CSV,
+    os.path.basename(TAX_DOCS_CSV): TAX_DOCS_CSV,
     os.path.basename(UPLOADED_EARNINGS_FILE): UPLOADED_EARNINGS_FILE,
 }
 
 
 def restore_backup_zip(file_storage) -> tuple[int, int, str]:
-    """Safely restore data CSVs, Spark Excel export, receipts, and bank statements from a backup .zip.
+    """Safely restore data CSVs, Spark Excel export, receipts, bank statements, and tax documents from a backup .zip.
 
     Automatically saves a pre-restore safety backup first.
     Returns (data_files_restored, attachment_files_restored, safety_backup_filename).
@@ -1164,6 +1297,10 @@ def restore_backup_zip(file_storage) -> tuple[int, int, str]:
                 safe_base = os.path.basename(base)
                 if safe_base and safe_base not in (".", ".."):
                     attachment_members.append((info, os.path.join(STATEMENTS_DIR, safe_base)))
+            elif len(parts) == 2 and parts[0].lower() == "tax_documents":
+                safe_base = os.path.basename(base)
+                if safe_base and safe_base not in (".", ".."):
+                    attachment_members.append((info, os.path.join(TAX_DOCS_DIR, safe_base)))
 
         if not data_members and not attachment_members:
             raise ValueError(

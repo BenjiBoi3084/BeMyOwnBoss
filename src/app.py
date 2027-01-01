@@ -1,12 +1,16 @@
+from __future__ import annotations
+
 import io
 import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timedelta
 import pandas as pd
 from flask import (
     Flask,
+    Response,
     flash,
     jsonify,
     redirect,
@@ -14,8 +18,10 @@ from flask import (
     request,
     send_file,
     send_from_directory,
+    session,
     url_for,
 )
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -31,12 +37,15 @@ from src.config import (
     IRS_MILEAGE_RATES,
     RECEIPTS_DIR,
     STATEMENTS_DIR,
+    TAX_DOC_TYPES,
+    TAX_DOCS_DIR,
 )
 from src.data_manager import (
     add_expense,
     add_income,
     add_mileage,
     add_statement,
+    add_tax_document,
     attach_receipt_to_expense,
     bulk_set_daily_hours,
     bulk_update_mileage_commute,
@@ -49,27 +58,36 @@ from src.data_manager import (
     delete_income,
     delete_mileage,
     delete_statement,
+    delete_tax_document,
+    disable_dashboard_password,
     find_matching_unattached_expenses,
+    get_auth_nonce,
     get_daily_hours_map,
     get_gemini_api_key,
     get_irs_mileage_rate,
     get_latest_odometer,
+    get_or_create_secret_key,
     get_scanner_preferences,
     import_spark_excel,
+    is_password_lock_enabled,
     load_daily_hours,
     load_expenses,
     load_imported_income,
     load_manual_income,
     load_mileage,
     load_statements,
+    load_tax_documents,
     restore_backup_zip,
     save_receipt_file,
     save_scanner_preferences,
     save_statement_file,
+    save_tax_document_file,
     set_daily_hours,
+    set_dashboard_password,
     set_gemini_api_key,
     update_expense,
     update_mileage_commute,
+    verify_dashboard_password,
 )
 from src.bulk_scanner import bulk_scanner
 from src.receipt_scanner import scan_receipt
@@ -80,18 +98,209 @@ from src.tax_export import (
     compute_tax_metrics,
     filter_df_by_year,
     filter_statements_by_year,
+    filter_tax_docs_by_year,
 )
 
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "5050"))
-VALID_TABS = ("overview", "income", "mileage", "expenses")
+VALID_TABS = ("overview", "income", "mileage", "expenses", "documents")
 
 app = Flask(
     __name__,
     template_folder=os.path.join(PROJECT_ROOT, "templates"),
 )
-app.secret_key = "be-my-own-boss-local-key"
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+app.secret_key = get_or_create_secret_key()
 app.config["MAX_CONTENT_LENGTH"] = 512 * 1024 * 1024
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
+
+_LOGIN_FAILURES: dict[str, list[float]] = {}
+_LOGIN_MAX_FAILURES = 8
+_LOGIN_WINDOW_SECONDS = 300
+_PUBLIC_ENDPOINTS = {"login", "web_manifest", "app_icon", "static"}
+
+
+def _client_ip() -> str:
+    return (request.remote_addr or "local").strip()
+
+
+def _is_login_rate_limited(ip: str) -> bool:
+    now = time.monotonic()
+    recent = [ts for ts in _LOGIN_FAILURES.get(ip, []) if now - ts < _LOGIN_WINDOW_SECONDS]
+    _LOGIN_FAILURES[ip] = recent
+    return len(recent) >= _LOGIN_MAX_FAILURES
+
+
+def _record_login_failure(ip: str) -> None:
+    now = time.monotonic()
+    recent = [ts for ts in _LOGIN_FAILURES.get(ip, []) if now - ts < _LOGIN_WINDOW_SECONDS]
+    recent.append(now)
+    _LOGIN_FAILURES[ip] = recent
+
+
+def _clear_login_failures(ip: str) -> None:
+    _LOGIN_FAILURES.pop(ip, None)
+
+
+def _safe_next_url(target: str) -> str:
+    cleaned = (target or "").strip()
+    if cleaned.startswith("/") and not cleaned.startswith("//") and not cleaned.startswith("/login"):
+        return cleaned
+    return url_for("dashboard")
+
+
+def _is_session_authenticated() -> bool:
+    if not is_password_lock_enabled():
+        return True
+    return (
+        session.get("bmob_authenticated") is True
+        and session.get("bmob_auth_nonce") == get_auth_nonce()
+    )
+
+
+@app.before_request
+def require_login_if_enabled():
+    if not is_password_lock_enabled():
+        return None
+    if request.endpoint in _PUBLIC_ENDPOINTS:
+        return None
+    if _is_session_authenticated():
+        return None
+
+    accept = request.headers.get("Accept", "")
+    is_api_call = (
+        request.is_json
+        or request.headers.get("X-Requested-With") == "XMLHttpRequest"
+        or request.path.startswith("/bulk-receipts/")
+        or request.path.startswith("/scan-receipt")
+        or ("application/json" in accept and "text/html" not in accept)
+    )
+    if is_api_call:
+        return jsonify({"ok": False, "error": "Dashboard is locked. Please reload and sign in."}), 401
+
+    next_url = request.full_path.rstrip("?") if request.method == "GET" else "/"
+    return redirect(url_for("login", next=_safe_next_url(next_url)))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if not is_password_lock_enabled() or _is_session_authenticated():
+        return redirect(url_for("dashboard"))
+
+    next_url = _safe_next_url(request.values.get("next", "/"))
+    error = ""
+    status_code = 200
+
+    if request.method == "POST":
+        ip = _client_ip()
+        if _is_login_rate_limited(ip):
+            error = "Too many failed attempts. Please wait a few minutes and try again."
+            status_code = 429
+        else:
+            candidate = request.form.get("password", "")
+            if verify_dashboard_password(candidate):
+                _clear_login_failures(ip)
+                session.clear()
+                session["bmob_authenticated"] = True
+                session["bmob_auth_nonce"] = get_auth_nonce()
+                session.permanent = request.form.get("remember_me") == "on"
+                return redirect(next_url)
+            _record_login_failure(ip)
+            error = "Incorrect password or PIN. Please try again."
+            status_code = 401
+
+    return render_template("login.html", error=error, next_url=next_url), status_code
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.clear()
+    if is_password_lock_enabled():
+        return redirect(url_for("login"))
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/settings/security", methods=["POST"])
+def handle_security_settings():
+    action = request.form.get("action", "set").strip().lower()
+    lock_enabled = is_password_lock_enabled()
+
+    if action == "disable":
+        if not lock_enabled:
+            flash("Password lock is already turned off.", "success")
+            return _redirect_tab("overview")
+        current_pw = request.form.get("current_password", "")
+        if not verify_dashboard_password(current_pw):
+            flash("Current password is incorrect — password lock was not disabled.", "error")
+            return _redirect_tab("overview")
+        disable_dashboard_password()
+        session.clear()
+        flash("Password lock disabled. Dashboard now opens without a login screen.", "success")
+        return _redirect_tab("overview")
+
+    if lock_enabled:
+        current_pw = request.form.get("current_password", "")
+        if not verify_dashboard_password(current_pw):
+            flash("Current password is incorrect — password was not changed.", "error")
+            return _redirect_tab("overview")
+
+    new_pw = request.form.get("new_password", "")
+    confirm_pw = request.form.get("confirm_password", "")
+    if len(new_pw) < 4:
+        flash("Password or PIN must be at least 4 characters long.", "error")
+        return _redirect_tab("overview")
+    if new_pw != confirm_pw:
+        flash("New password and confirmation do not match.", "error")
+        return _redirect_tab("overview")
+
+    nonce = set_dashboard_password(new_pw)
+    session["bmob_authenticated"] = True
+    session["bmob_auth_nonce"] = nonce
+    session.permanent = True
+    if lock_enabled:
+        flash("Dashboard password updated. Other signed-in devices will be asked to sign in again.", "success")
+    else:
+        flash("Password lock enabled! Any other device accessing this dashboard will need your password.", "success")
+    return _redirect_tab("overview")
+
+
+@app.route("/manifest.webmanifest")
+def web_manifest():
+    manifest = {
+        "name": "Be My Own Boss — Gig Dashboard",
+        "short_name": "MyOwnBoss",
+        "description": "Local earnings, mileage, expenses, and tax dashboard for gig drivers.",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#0f172a",
+        "theme_color": "#0f172a",
+        "icons": [
+            {
+                "src": url_for("app_icon"),
+                "sizes": "any",
+                "type": "image/svg+xml",
+                "purpose": "any maskable",
+            }
+        ],
+    }
+    return Response(json.dumps(manifest), mimetype="application/manifest+json")
+
+
+@app.route("/app-icon.svg")
+def app_icon():
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
+        '<rect width="512" height="512" rx="112" fill="#0f172a"/>'
+        '<rect x="36" y="36" width="440" height="440" rx="88" fill="#1e293b" stroke="#38bdf8" stroke-width="14"/>'
+        '<text x="256" y="295" text-anchor="middle" font-family="-apple-system,Segoe UI,sans-serif" '
+        'font-weight="800" font-size="210" fill="#34d399">$</text>'
+        '<text x="256" y="395" text-anchor="middle" font-family="-apple-system,Segoe UI,sans-serif" '
+        'font-weight="700" font-size="54" letter-spacing="4" fill="#e2e8f0">BOSS</text>'
+        '</svg>'
+    )
+    return Response(svg, mimetype="image/svg+xml")
 
 
 def format_currency(value: float) -> str:
@@ -174,6 +383,7 @@ def dashboard():
     all_mileage_df = load_mileage()
     all_daily_hours_df = load_daily_hours()
     all_statements_df = load_statements()
+    all_tax_docs_df = load_tax_documents()
 
     available_years, data_years = collect_available_years(
         all_expenses_df,
@@ -182,6 +392,7 @@ def dashboard():
         all_mileage_df,
         all_daily_hours_df,
         all_statements_df,
+        all_tax_docs_df,
     )
     default_year = data_years[0] if data_years else str(datetime.now().year)
     req_year = request.args.get("year", "").strip().lower()
@@ -201,6 +412,7 @@ def dashboard():
     mileage_df = filter_df_by_year(all_mileage_df, "week_ending", selected_year)
     daily_hours_df = filter_df_by_year(all_daily_hours_df, "date", selected_year)
     statements_df = filter_statements_by_year(all_statements_df, selected_year)
+    tax_docs_df = filter_tax_docs_by_year(all_tax_docs_df, selected_year)
 
     tax_metrics = compute_tax_metrics(expenses_df, income_df, imported_df, mileage_df, daily_hours_df)
     spark_total = tax_metrics["spark_total"]
@@ -429,6 +641,28 @@ def dashboard():
             reverse=True,
         )
 
+    # Saved tax documents (1099s, W-2s, etc. — newest tax year / newest upload first)
+    tax_doc_rows = []
+    if not tax_docs_df.empty:
+        for idx, row in tax_docs_df.iterrows():
+            tax_doc_rows.append(
+                {
+                    "id": int(idx),
+                    "tax_year": str(row["tax_year"]),
+                    "doc_type": str(row["doc_type"]),
+                    "issuer": str(row["issuer"]),
+                    "notes": str(row["notes"]),
+                    "original_filename": str(row["original_filename"]) or str(row["filename"]),
+                    "filename": str(row["filename"]),
+                    "uploaded_at": str(row["uploaded_at"]),
+                }
+            )
+        tax_doc_rows.sort(
+            key=lambda r: (r["tax_year"] or "", r["uploaded_at"] or "", r["id"]),
+            reverse=True,
+        )
+    default_doc_year = selected_year if selected_year != "all" else str(datetime.now().year)
+
     # Summarize imported Spark sources (across all years) so users can remove old/superseded imports
     import_sources = []
     if not all_imported_df.empty:
@@ -474,6 +708,7 @@ def dashboard():
         tax_metrics=tax_metrics,
         tax_metrics_json=json.dumps(tax_metrics),
         gemini_configured=scanner_prefs["has_api_key"],
+        password_lock_enabled=is_password_lock_enabled(),
         gemini_key_source=scanner_prefs["key_source"],
         scanner_engine=scanner_prefs["engine"],
         gemini_model=scanner_prefs["gemini_model"],
@@ -511,6 +746,9 @@ def dashboard():
         default_commute_pct=DEFAULT_COMMUTE_PCT,
         expenses_rows=expenses_rows,
         statement_rows=statement_rows,
+        tax_doc_rows=tax_doc_rows,
+        tax_doc_types=TAX_DOC_TYPES,
+        default_doc_year=default_doc_year,
         income_rows=income_rows,
         imported_rows=imported_rows,
         mileage_rows=mileage_rows,
@@ -967,12 +1205,63 @@ def serve_statement(filename: str):
     return send_from_directory(STATEMENTS_DIR, filename)
 
 
+@app.route("/tax-documents/<path:filename>")
+def serve_tax_document(filename: str):
+    return send_from_directory(TAX_DOCS_DIR, filename)
+
+
+@app.route("/upload-tax-document", methods=["POST"])
+def handle_upload_tax_document():
+    files = [f for f in request.files.getlist("tax_doc_files") if f and f.filename]
+    if not files:
+        flash("Please choose one or more tax document files to upload.", "error")
+        return _redirect_tab("documents")
+
+    tax_year = request.form.get("tax_year", "").strip()
+    doc_type = request.form.get("doc_type", "1099-NEC").strip() or "Other Tax Document"
+    issuer = request.form.get("issuer", "").strip()
+    notes = request.form.get("notes", "").strip()
+
+    saved_count = 0
+    for f in files:
+        saved_name, orig_name = save_tax_document_file(f)
+        if saved_name:
+            add_tax_document(
+                filename=saved_name,
+                original_filename=orig_name,
+                tax_year=tax_year,
+                doc_type=doc_type,
+                issuer=issuer,
+                notes=notes,
+            )
+            saved_count += 1
+
+    if saved_count == 0:
+        flash("No tax documents could be saved.", "error")
+    else:
+        flash(
+            f"Saved {saved_count} tax document{'s' if saved_count != 1 else ''} ({doc_type}). "
+            "Included automatically in Accountant Packet (.zip) and Backup All Data (.zip).",
+            "success",
+        )
+    return _redirect_tab("documents")
+
+
+@app.route("/delete-tax-document/<int:row_id>", methods=["POST"])
+def handle_delete_tax_document(row_id: int):
+    if delete_tax_document(row_id):
+        flash("Tax document removed.", "success")
+    else:
+        flash("Could not find that tax document.", "error")
+    return _redirect_tab("documents")
+
+
 @app.route("/upload-statement", methods=["POST"])
 def handle_upload_statement():
     files = [f for f in request.files.getlist("statement_files") if f and f.filename]
     if not files:
         flash("Please choose one or more bank or card statement files to upload.", "error")
-        return _redirect_tab("expenses")
+        return _redirect_tab("documents")
 
     statement_period = request.form.get("statement_period", "").strip()
     account_name = request.form.get("account_name", "").strip()
@@ -996,10 +1285,10 @@ def handle_upload_statement():
     else:
         flash(
             f"Saved {saved_count} bank/card statement{'s' if saved_count != 1 else ''}. "
-            "Included automatically in Backup All Data (.zip).",
+            "Included automatically in Accountant Packet (.zip) and Backup All Data (.zip).",
             "success",
         )
-    return _redirect_tab("expenses")
+    return _redirect_tab("documents")
 
 
 @app.route("/delete-statement/<int:row_id>", methods=["POST"])
@@ -1008,7 +1297,7 @@ def handle_delete_statement(row_id: int):
         flash("Bank statement removed.", "success")
     else:
         flash("Could not find that bank statement.", "error")
-    return _redirect_tab("expenses")
+    return _redirect_tab("documents")
 
 
 @app.route("/scan-receipt", methods=["POST"])

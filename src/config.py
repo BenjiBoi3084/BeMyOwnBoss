@@ -33,9 +33,21 @@ INCOME_CATEGORIES = [
     "Other",
 ]
 
+# Tax document types for the Documents tab (1099s, W-2s, etc.)
+TAX_DOC_TYPES = [
+    "1099-NEC",
+    "1099-K",
+    "1099-MISC",
+    "W-2",
+    "1098 / Interest",
+    "Prior Year Return",
+    "Other Tax Document",
+]
+
 # Paths
 RECEIPTS_DIR = os.environ.get("RECEIPTS_DIR") or os.path.join(PROJECT_ROOT, "receipts")
 STATEMENTS_DIR = os.environ.get("STATEMENTS_DIR") or os.path.join(PROJECT_ROOT, "statements")
+TAX_DOCS_DIR = os.environ.get("TAX_DOCS_DIR") or os.path.join(PROJECT_ROOT, "tax_documents")
 DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 BACKUPS_DIR = os.path.join(PROJECT_ROOT, "backups")
 EXPENSES_CSV = os.path.join(DATA_DIR, "expenses.csv")
@@ -44,6 +56,7 @@ IMPORTED_INCOME_CSV = os.path.join(DATA_DIR, "imported_income.csv")
 DAILY_HOURS_CSV = os.path.join(DATA_DIR, "daily_hours.csv")
 MILEAGE_CSV = os.path.join(DATA_DIR, "mileage.csv")
 STATEMENTS_CSV = os.path.join(DATA_DIR, "bank_statements.csv")
+TAX_DOCS_CSV = os.path.join(DATA_DIR, "tax_documents.csv")
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 RECEIPT_QUEUE_DIR = os.path.join(DATA_DIR, "receipt_queue")
 BULK_SCAN_STATE_FILE = os.path.join(DATA_DIR, "bulk_scan_state.json")
