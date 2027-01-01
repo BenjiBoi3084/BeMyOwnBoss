@@ -45,6 +45,7 @@ from src.data_manager import (
     clear_all_data,
     create_backup_zip,
     delete_expense,
+    delete_imported_source,
     delete_income,
     delete_mileage,
     delete_statement,
@@ -428,6 +429,24 @@ def dashboard():
             reverse=True,
         )
 
+    # Summarize imported Spark sources (across all years) so users can remove old/superseded imports
+    import_sources = []
+    if not all_imported_df.empty:
+        for src_name, grp in all_imported_df.groupby("source_file", dropna=False):
+            src_label = str(src_name or "").strip()
+            if not src_label:
+                continue
+            dates_nonempty = [d for d in grp["date"].astype(str).tolist() if d]
+            import_sources.append(
+                {
+                    "source_file": src_label,
+                    "count": int(len(grp)),
+                    "total": round(float(grp["amount"].sum()), 2),
+                    "min_date": min(dates_nonempty) if dates_nonempty else "",
+                    "max_date": max(dates_nonempty) if dates_nonempty else "",
+                }
+            )
+
     # Manual expense picker uses all logged expenses so bulk review can match across years too
     expenses_picker = []
     for idx, row in all_expenses_df.iterrows():
@@ -484,6 +503,7 @@ def dashboard():
         total_business_miles=round(total_business_miles, 2),
         est_mileage_deduction=round(est_mileage_deduction, 2),
         spark_source=spark_source,
+        import_sources=import_sources,
         expense_categories=expense_cats,
         income_categories=INCOME_CATEGORIES,
         imported_categories=imported_cats,
@@ -841,6 +861,17 @@ def handle_upload_earnings():
             flash("No valid transactions found in that Excel file.", "error")
     except Exception as exc:
         flash(f"Could not import Excel file: {exc}", "error")
+    return _redirect_tab("income")
+
+
+@app.route("/delete-import-source", methods=["POST"])
+def handle_delete_import_source():
+    source_file = request.form.get("source_file", "").strip()
+    removed = delete_imported_source(source_file)
+    if removed > 0:
+        flash(f"Removed {removed} imported transaction(s) from '{source_file}'.", "success")
+    else:
+        flash("Could not find any imported transactions for that source file.", "error")
     return _redirect_tab("income")
 
 

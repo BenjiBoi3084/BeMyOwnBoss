@@ -1559,6 +1559,31 @@
                         </div>
                         <button type="submit" class="btn btn-secondary" style="width: 100%;">Import Spark .xlsx</button>
                     </form>
+                    {% if import_sources %}
+                        <details class="auto-linked-details" style="margin-top: 12px;">
+                            <summary style="color: var(--accent);">Manage Imported Files ({{ import_sources | length }})</summary>
+                            <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px;">
+                                {% for src in import_sources %}
+                                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border); font-size: 0.8rem;">
+                                        <div style="min-width: 0; overflow-wrap: anywhere;">
+                                            <strong>{{ src.source_file }}</strong>
+                                            <div class="kpi-sub" style="margin: 0;">
+                                                {{ src.count }} row{{ '' if src.count == 1 else 's' }} &middot; {{ src.total | currency }}
+                                                {% if src.min_date and src.max_date %}
+                                                    &middot; {{ src.min_date | us_date }}–{{ src.max_date | us_date }}
+                                                {% endif %}
+                                            </div>
+                                        </div>
+                                        <form action="{{ url_for('handle_delete_import_source') }}" method="POST" onsubmit="return confirm('Remove all {{ src.count }} imported rows from this source file?');">
+                                            <input type="hidden" name="active_tab" value="income">
+                                            <input type="hidden" name="source_file" value="{{ src.source_file }}">
+                                            <button type="submit" class="btn-delete">Remove</button>
+                                        </form>
+                                    </div>
+                                {% endfor %}
+                            </div>
+                        </details>
+                    {% endif %}
                 </div>
             </section>
 
@@ -1751,11 +1776,11 @@
                             </div>
                             <div class="form-group" id="odo-start-wrap">
                                 <label for="mil-odo-start">Start Odometer</label>
-                                <input id="mil-odo-start" type="number" name="odometer_start" step="1" min="0" inputmode="numeric" value="{{ latest_odometer if latest_odometer is not none else '' }}" placeholder="e.g., 115418" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)" required>
+                                <input id="mil-odo-start" type="number" name="odometer_start" step="1" min="0" inputmode="numeric" value="{{ latest_odometer if latest_odometer is not none else '' }}" placeholder="e.g., 54210" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)" required>
                             </div>
                             <div class="form-group" id="odo-end-wrap">
                                 <label for="mil-odo-end">End Odometer</label>
-                                <input id="mil-odo-end" type="number" name="odometer_end" step="1" min="1" inputmode="numeric" placeholder="{{ (latest_odometer + 300) if latest_odometer is not none else 'e.g., 115718' }}" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)" required>
+                                <input id="mil-odo-end" type="number" name="odometer_end" step="1" min="1" inputmode="numeric" placeholder="{{ (latest_odometer + 300) if latest_odometer is not none else 'e.g., 54510' }}" oninput="updateMileagePreview()" onkeydown="blockNonWholeNumber(event)" required>
                             </div>
                             <div class="form-group full hidden" id="direct-miles-wrap">
                                 <label for="mil-total">Total Weekly Miles</label>

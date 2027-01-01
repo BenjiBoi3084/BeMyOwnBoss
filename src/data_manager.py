@@ -96,8 +96,17 @@ def _normalize_date(val) -> str:
     return str(val).strip()
 
 
-def _make_row_key(date_str: str, trip_id: str, category: str, description: str, amount: float) -> str:
-    payload = f"{date_str}|{trip_id}|{category}|{description}|{amount:.2f}"
+def _make_row_key(
+    timestamp_or_date: str,
+    trip_id: str,
+    category: str,
+    description: str,
+    amount: float,
+    occurrence: int = 1,
+) -> str:
+    payload = f"{timestamp_or_date}|{trip_id}|{category}|{description}|{amount:.2f}"
+    if occurrence > 1:
+        payload = f"{payload}|#{occurrence}"
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
 
 
@@ -800,19 +809,29 @@ def _parse_spark_excel_with_hours(
     rows = []
     all_days: set[str] = set()
     delivery_timestamps: dict[str, list[pd.Timestamp]] = {}
+    base_sig_counts: dict[tuple, int] = {}
 
     for _, row in df.iterrows():
         amount = round(float(row[amount_col]), 2)
         raw_date_val = row[date_col] if date_col else None
         parsed_ts = pd.to_datetime(raw_date_val, errors="coerce") if date_col and pd.notna(raw_date_val) else pd.NaT
         date_str = parsed_ts.strftime("%Y-%m-%d") if pd.notna(parsed_ts) else (_normalize_date(raw_date_val) if date_col else "")
+        ts_key = parsed_ts.strftime("%Y-%m-%d %H:%M:%S") if pd.notna(parsed_ts) else date_str
         raw_type = "" if not type_col or pd.isna(row[type_col]) else str(row[type_col]).strip()
         raw_desc = "" if not desc_col or pd.isna(row[desc_col]) else str(row[desc_col]).strip()
         trip_id = "" if not trip_col or pd.isna(row[trip_col]) else str(row[trip_col]).strip()
 
+        # Skip footer/note rows that have no date and no earning type
+        if not date_str and not raw_type and not raw_desc:
+            continue
+
         category = _categorize_spark_row(raw_type, raw_desc)
         description = raw_desc or raw_type or ("Spark Trip" if trip_id else "Spark Deposit")
-        row_key = _make_row_key(date_str, trip_id, category, description, amount)
+
+        base_sig = (ts_key, trip_id, category, description, f"{amount:.2f}")
+        occ = base_sig_counts.get(base_sig, 0) + 1
+        base_sig_counts[base_sig] = occ
+        row_key = _make_row_key(ts_key, trip_id, category, description, amount, occurrence=occ)
 
         if date_str:
             all_days.add(date_str)
@@ -993,6 +1012,22 @@ def import_spark_excel(file_storage) -> tuple[int, int]:
     merge_auto_daily_hours(est_hours)
 
     return added_count, dup_count
+
+
+def delete_imported_source(source_file: str) -> int:
+    """Remove all imported Spark transactions belonging to a specific source_file label."""
+    target = str(source_file or "").strip()
+    if not target:
+        return 0
+    existing_df, _ = load_imported_income()
+    if existing_df.empty:
+        return 0
+    mask = existing_df["source_file"].astype(str).str.strip() == target
+    removed = int(mask.sum())
+    if removed > 0:
+        kept = existing_df[~mask].reset_index(drop=True)
+        kept.to_csv(IMPORTED_INCOME_CSV, index=False)
+    return removed
 
 
 def find_latest_earnings_file() -> str | None:

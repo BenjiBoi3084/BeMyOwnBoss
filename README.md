@@ -4,6 +4,12 @@ A private, easy-to-use dashboard that runs on your own computer to track gig-del
 
 Everything stays **100% on your computer** (no accounts, no cloud subscriptions, no data shared online).
 
+## Visual Preview
+
+![Be My Own Boss Overview Dashboard](docs/screenshots/01-overview-dashboard.png)
+
+👉 **[See all screenshots & visual walkthrough (`SCREENSHOTS.md`)](SCREENSHOTS.md)** *(Overview, Monthly Trends, Quarterly Tax Estimator, Income, Weekly Mileage, Bulk Receipt Scanner, Bank Statements, and 7 Color Themes)*
+
 ---
 
 ## Step-by-Step Setup Guide (No Coding Experience Needed!)
